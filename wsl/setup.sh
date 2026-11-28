@@ -23,6 +23,20 @@ cp -a "$src"/. "$APP"/
 rm -rf "$tmp"
 chmod +x "$APP"/wsl/*.sh
 
+# Some home routers drop the newer, larger "post-quantum" secure connections
+# that recent Ubuntu opens by default, so downloads hang. Only if that happens,
+# switch this Linux to the standard kind (Windows itself is not affected).
+if ! curl -fsS --max-time 25 -o /dev/null https://huggingface.co/api/models/nerijs/pixel-art-xl; then
+  step "Downloads look blocked; switching to standard secure connections"
+  if [ -d /etc/ssl/openssl.conf.d ] && [ -w /etc/ssl/openssl.conf.d ]; then
+    printf '[openssl_init]\nssl_conf = psf_ssl\n[psf_ssl]\nsystem_default = psf_tls\n[psf_tls]\nGroups = X25519:secp256r1:secp384r1\n' \
+      > /etc/ssl/openssl.conf.d/90-classic-tls-groups.cnf || true
+  fi
+  mkdir -p "$HOME/.config"
+  printf 'export UV_SYSTEM_CERTS=1\nexport HF_HUB_DISABLE_XET=1\n' > "$HOME/.config/psf-network.sh"
+fi
+[ -f "$HOME/.config/psf-network.sh" ] && . "$HOME/.config/psf-network.sh"
+
 if ! command -v uv >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/uv" ]; then
   step "Getting the Python installer helper (uv)"
   curl -LsSf https://astral.sh/uv/install.sh | sh

@@ -121,8 +121,10 @@ def remove_background(img: Image.Image, tolerance: float = 48.0) -> Image.Image:
     return Image.fromarray(rgba, "RGBA")
 
 
-def remove_specks(img: Image.Image, min_size: int = 3) -> Image.Image:
-    """Delete tiny floating islands of pixels left over from the background."""
+def remove_specks(img: Image.Image, min_size: int = 3, keep_ratio: float = 0.08) -> Image.Image:
+    """Delete floating islands of pixels left over from the background:
+    anything smaller than `min_size` pixels or than `keep_ratio` of the main
+    body (so a sword held slightly apart survives, stray blobs don't)."""
     rgba = np.asarray(img.convert("RGBA")).copy()
     solid = rgba[..., 3] > 0
     h, w = solid.shape
@@ -149,7 +151,7 @@ def remove_specks(img: Image.Image, min_size: int = 3) -> Image.Image:
         return img
     biggest = max(sizes)
     for i, n in enumerate(sizes):
-        if i and n < min_size and n < biggest:
+        if i and n < biggest and (n < min_size or n < biggest * keep_ratio):
             rgba[label == i, 3] = 0
     return Image.fromarray(rgba, "RGBA")
 
