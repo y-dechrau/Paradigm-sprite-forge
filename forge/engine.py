@@ -207,6 +207,10 @@ class AIEngine:
         self.ip_loaded = False
         self.low_vram = True
         self.device = "cuda"
+        # On 8 GB cards keep the big picture model (5 GB) on the graphics card
+        # and let only the smaller parts take turns. This saves ~5 GB of normal
+        # memory, which matters on 16 GB laptops. Falls back automatically.
+        self.unet_on_gpu = True
 
     # -- loading -----------------------------------------------------------
     def _load(self):
@@ -226,6 +230,10 @@ class AIEngine:
         pipe.load_lora_weights(str(model_dir("pixel")), weight_name="pixel-art-xl.safetensors",
                                adapter_name="pixel")
         pipe.set_adapters(["lcm", "pixel"], adapter_weights=[1.0, 1.2])
+        # Bake the two add-ons into the picture model and drop their extra
+        # layers: same pictures, less memory, slightly faster.
+        pipe.fuse_lora(adapter_names=["lcm", "pixel"])
+        pipe.unload_lora_weights()
         if self.device == "cuda":
             vram = torch.cuda.get_device_properties(0).total_memory / 1024 ** 3
             self.low_vram = vram < 14
@@ -260,8 +268,27 @@ class AIEngine:
         The pipelines share parts, so the turn-taking is reset whenever we
         switch between them."""
         if self.low_vram and getattr(self, "_active", None) is not pipe:
+            pipe._exclude_from_cpu_offload = ["unet"] if self.unet_on_gpu else []
             pipe.enable_model_cpu_offload()
             self._active = pipe
+
+    def _with_memory_fallback(self, fn):
+        """If the graphics card runs out of memory, retry once with every part
+        taking turns (slower, but it fits)."""
+        import torch
+        try:
+            return fn()
+        except torch.cuda.OutOfMemoryError:
+            if not (self.low_vram and self.unet_on_gpu):
+                raise
+            self.unet_on_gpu = False
+            self._active = None
+            for p in (self.pipe, self.pose_pipe):
+                if p is not None:
+                    p.unet.to("cpu")
+            gc.collect()
+            torch.cuda.empty_cache()
+            return fn()
 
     def _ensure_ip(self, on: bool):
         """Turn the same-character helper on or off (it changes the shared model)."""
@@ -289,6 +316,12 @@ class AIEngine:
             if self.ip_loaded:
                 self._ensure_ip(False)
             seed = random.randrange(2 ** 31) if seed is None else seed
+            return self._with_memory_fallback(
+                lambda: self._generate(prompt, negative, width, height, seed, tileable, reference, strength, steps))
+
+    def _generate(self, prompt, negative, width, height, seed, tileable, reference, strength, steps):
+        import torch
+        if True:
             g = torch.Generator("cpu").manual_seed(seed)
             set_tileable([self.pipe.unet, self.pipe.vae], "x" in tileable, "y" in tileable)
             try:
@@ -315,6 +348,12 @@ class AIEngine:
         with self.lock:
             self._load_pose()
             self._ensure_ip(reference is not None)
+            return self._with_memory_fallback(
+                lambda: self._generate_pose(prompt, negative, pose, reference, seed, steps, pose_strength, likeness))
+
+    def _generate_pose(self, prompt, negative, pose, reference, seed, steps, pose_strength, likeness):
+        import torch
+        if True:
             self._activate(self.pose_pipe)
             g = torch.Generator("cpu").manual_seed(seed)
             kw = {}
