@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+python/
+uv-cache/
+tools/uv.exe
+tools/uvx.exe
+tools/uvw.exe
+dist/
+install-log.txt
+.pytest_cache/

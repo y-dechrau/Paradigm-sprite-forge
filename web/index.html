@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paradigm Sprite Forge</title>
+<link rel="icon" href="/static/icon.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="/static/icon.png" alt=""><span>Paradigm <b>Sprite Forge</b></span></div>
+  <div id="engine-badge" class="badge">Starting…</div>
+</header>
+
+<div class="layout">
+  <nav class="side" id="nav">
+    <button data-view="character" class="active"><span class="ico">🧍</span>Characters</button>
+    <button data-view="item"><span class="ico">🗡️</span>Items &amp; icons</button>
+    <button data-view="prop"><span class="ico">🪵</span>Props &amp; UI</button>
+    <button data-view="tileset"><span class="ico">🧱</span>Tilesets</button>
+    <button data-view="background"><span class="ico">🌄</span>Backgrounds</button>
+    <div class="sep"></div>
+    <button data-view="library"><span class="ico">📚</span>My sprites</button>
+    <button data-view="settings"><span class="ico">⚙️</span>Settings &amp; AI</button>
+  </nav>
+
+  <main id="main">
+    <!-- Make: characters / items / props / backgrounds share this form -->
+    <section id="view-make" class="view">
+      <h1 id="make-title">Characters</h1>
+      <p class="hint" id="make-hint"></p>
+      <div class="card form">
+        <label class="big">Describe it
+          <textarea id="desc" rows="2" placeholder="e.g. a young knight with a red scarf and a wooden shield"></textarea>
+        </label>
+        <div class="row" id="subkind-row" hidden>
+          <span class="lbl">Type</span>
+          <div class="chips" id="subkind"></div>
+        </div>
+        <div class="row">
+          <span class="lbl">Style</span>
+          <div class="chips" id="styles"></div>
+        </div>
+        <div class="row wrap">
+          <label>Size <select id="size"></select></label>
+          <label>Colours <input id="colors" type="range" min="4" max="32"><output id="colors-out"></output></label>
+          <label>How many <select id="count"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+          <label class="check"><input type="checkbox" id="outline"> Dark outline</label>
+        </div>
+        <details class="more">
+          <summary>More options</summary>
+          <div class="row wrap">
+            <label>Start from my own picture <input type="file" id="ref" accept="image/*"></label>
+            <img id="ref-preview" class="ref-preview" hidden alt="">
+            <label>Seed <input id="seed" type="number" placeholder="random" min="0"></label>
+          </div>
+          <p class="hint">The same description and seed make the same picture again.</p>
+        </details>
+        <div class="actions">
+          <button class="primary" id="go">✨ Make it</button>
+          <div class="job" id="make-job" hidden><div class="bar"><i></i></div><span></span></div>
+        </div>
+      </div>
+      <h2>Recently made</h2>
+      <div class="grid" id="recent"></div>
+    </section>
+
+    <section id="view-tileset" class="view" hidden>
+      <h1>Tilesets</h1>
+      <p class="hint">Pick two kinds of ground. You get 47 tiles that join up in every direction (paths, lakes, islands),
+        plus a Rule Tile for Unity that chooses the right piece as you paint.</p>
+      <div class="card form">
+        <div class="row wrap">
+          <label class="grow">Main ground <input id="t-base" value="lush green grass"></label>
+          <label class="grow">Painted on top <input id="t-top" value="sandy dirt path"></label>
+        </div>
+        <div class="row"><span class="lbl">Style</span><div class="chips" id="t-styles"></div></div>
+        <div class="row wrap">
+          <label>Tile size <select id="t-size"><option>16</option><option selected>32</option><option>48</option><option>64</option></select></label>
+          <label>Colours <input id="t-colors" type="range" min="4" max="24" value="10"><output id="t-colors-out">10</output></label>
+          <label>Edge wobble <input id="t-rough" type="range" min="0" max="0.8" step="0.05" value="0.35"></label>
+        </div>
+        <div class="actions">
+          <button class="primary" id="t-go">✨ Make tileset</button>
+          <div class="job" id="t-job" hidden><div class="bar"><i></i></div><span></span></div>
+        </div>
+      </div>
+      <h2>Recently made</h2>
+      <div class="grid" id="t-recent"></div>
+    </section>
+
+    <section id="view-library" class="view" hidden>
+      <h1>My sprites</h1>
+      <div class="row wrap">
+        <div class="chips" id="lib-filter"></div>
+        <input id="lib-search" placeholder="Search…">
+        <button id="open-lib" class="ghost">Open folder</button>
+      </div>
+      <div class="grid" id="library"></div>
+    </section>
+
+    <section id="view-settings" class="view" hidden>
+      <h1>Settings &amp; AI</h1>
+      <div class="card">
+        <h3>The AI</h3>
+        <div id="ai-state"></div>
+        <div class="job" id="dl-job" hidden><div class="bar"><i></i></div><span></span></div>
+        <button class="primary" id="dl-go" hidden>Download the AI (about 11 GB, one time)</button>
+      </div>
+      <div class="card">
+        <h3>Unity</h3>
+        <label class="big">Your Unity project folder (the one with the <code>Assets</code> folder inside)
+          <input id="unity-project" placeholder="C:\Users\you\Paradigm Realm">
+        </label>
+        <label>Pixels per unit <input id="ppu" type="number" min="1" max="512"></label>
+        <p class="hint">"Send to Unity" puts sprites in <code>Assets/SpriteForge</code>. Switch to Unity and it builds the
+          animations, a ready-made prefab and tiles for you.</p>
+        <button id="save-settings">Save</button> <span id="settings-saved" class="hint"></span>
+      </div>
+      <div class="card">
+        <h3>Where your sprites are kept</h3>
+        <p><code id="lib-path"></code></p>
+        <button id="open-lib2" class="ghost">Open folder</button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Detail panel for one sprite -->
+<div id="detail" class="overlay" hidden>
+  <div class="panel">
+    <button class="close" id="d-close" title="Close">✕</button>
+    <div class="d-head">
+      <input id="d-name" class="title-input">
+      <span id="d-kind" class="pill"></span>
+    </div>
+    <div class="d-body">
+      <div class="stage-wrap">
+        <div class="stage checker" id="stage"><canvas id="stage-canvas"></canvas></div>
+        <div class="row stage-tools">
+          <div class="chips small" id="d-anims"></div>
+          <label class="small">Zoom <input type="range" id="zoom" min="1" max="12" value="6"></label>
+          <label class="small">Background <select id="bg"><option value="checker">Checker</option><option value="dark">Dark</option><option value="light">Light</option><option value="green">Grass</option></select></label>
+        </div>
+        <div class="row stage-tools" id="frame-strip"></div>
+      </div>
+      <div class="d-side">
+        <div class="box" id="anim-box">
+          <h4>Animate</h4>
+          <div class="anim-buttons" id="anim-buttons"></div>
+          <p class="hint" id="anim-hint"></p>
+          <div class="job" id="d-job" hidden><div class="bar"><i></i></div><span></span></div>
+        </div>
+        <div class="box" id="remix-box">
+          <h4>Change it</h4>
+          <div class="row"><input id="remix-text" placeholder="e.g. green armour, holding a bow"><button id="remix-go">Go</button></div>
+          <p class="hint">Makes a new copy with the change. The original stays.</p>
+        </div>
+        <div class="box">
+          <h4>Touch up pixels</h4>
+          <button id="edit-go" class="ghost">✏️ Edit this frame</button>
+        </div>
+        <div class="box">
+          <h4>Use it</h4>
+          <button class="primary wide" id="send-unity">➜ Send to Unity project</button>
+          <div class="btn-grid">
+            <a class="btn" id="dl-png">Sprite PNG</a>
+            <a class="btn" id="dl-sheet">Sprite sheet</a>
+            <a class="btn" id="dl-json">Sheet data</a>
+            <a class="btn" id="dl-gif">Animated GIF</a>
+            <a class="btn" id="dl-pkg">Unity package</a>
+            <button class="btn" id="d-folder">Show in folder</button>
+          </div>
+          <p class="hint" id="send-msg"></p>
+        </div>
+        <button class="danger ghost" id="d-delete">Delete</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Pixel editor -->
+<div id="editor" class="overlay" hidden>
+  <div class="panel editor-panel">
+    <button class="close" id="e-close" title="Close">✕</button>
+    <h3>Touch up pixels</h3>
+    <div class="row">
+      <div class="chips small" id="e-tools">
+        <button data-tool="pen" class="active">✏️ Pencil</button>
+        <button data-tool="erase">🧽 Eraser</button>
+        <button data-tool="pick">💧 Pick colour</button>
+        <button data-tool="fill">🪣 Fill</button>
+      </div>
+      <input type="color" id="e-color" value="#222034">
+      <button id="e-undo" class="ghost">↶ Undo</button>
+    </div>
+    <div class="swatches" id="e-palette"></div>
+    <div class="editor-stage checker"><canvas id="e-canvas"></canvas></div>
+    <div class="actions"><button class="primary" id="e-save">Save</button><button class="ghost" id="e-cancel">Cancel</button></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,439 @@
+"""The things you can make, tied together: characters, animations, tilesets,
+items, props, UI pieces and backgrounds. Also the library on disk and the
+background job queue the app window talks to."""
+from __future__ import annotations
+
+import json
+import queue
+import random
+import re
+import shutil
+import threading
+import time
+import traceback
+import uuid
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from . import anim, paths, pixel, sheet, tiles, unity
+from .engine import make_engine
+
+# ---------------------------------------------------------------------------
+# Prompt recipes
+# ---------------------------------------------------------------------------
+
+STYLES = {
+    "pixel": ("Classic pixel art", "pixel art, 16-bit game sprite, clean pixels, crisp"),
+    "detailed": ("Detailed pixel art", "detailed pixel art, 32-bit, rich shading, high quality sprite"),
+    "retro": ("Retro 8-bit", "8-bit pixel art, retro console style, very simple shapes, limited colours"),
+    "cute": ("Cute / chibi", "cute chibi pixel art, big head, small body, bright friendly colours"),
+    "dark": ("Dark fantasy", "dark fantasy pixel art, moody, muted colours, dramatic shading"),
+    "cartoon": ("Cartoon", "cartoon game art, bold dark outlines, flat bright colours"),
+}
+
+KINDS = {
+    "character": {
+        "label": "Character", "size": 64, "colors": 16, "outline": True, "anchor": "bottom",
+        "prompt": "{style}, {desc}, one single character, full body, side view, facing right, "
+                  "standing, centered, plain white background",
+        "negative": "multiple characters, crowd, cropped, cut off, text, watermark, signature, frame, "
+                    "border, scenery, background details, ground shadow, blurry, photo, realistic, 3d",
+    },
+    "item": {
+        "label": "Item / icon", "size": 32, "colors": 12, "outline": True, "anchor": "center",
+        "prompt": "{style}, {desc}, single game item icon, centered, plain white background",
+        "negative": "multiple objects, hands, person, text, watermark, frame, border, scenery, blurry, photo, 3d",
+    },
+    "prop": {
+        "label": "Prop / object", "size": 64, "colors": 16, "outline": True, "anchor": "bottom",
+        "prompt": "{style}, {desc}, single game prop object, side view, centered, plain white background",
+        "negative": "multiple objects, person, text, watermark, frame, border, scenery, blurry, photo, 3d",
+    },
+    "ui": {
+        "label": "UI piece", "size": 64, "colors": 12, "outline": False, "anchor": "center",
+        "prompt": "{style}, {desc}, game user interface element, flat, front view, centered, plain white background",
+        "negative": "text, letters, words, watermark, scenery, person, blurry, photo, 3d",
+    },
+    "background": {
+        "label": "Background", "size": 320, "colors": 24, "outline": False, "anchor": "center",
+        "prompt": "{style}, {desc}, side-scrolling game background, wide landscape, no characters",
+        "negative": "characters, people, text, watermark, frame, border, user interface, blurry, photo",
+    },
+    "texture": {
+        "label": "Ground texture", "size": 32, "colors": 8, "outline": False, "anchor": "center",
+        "prompt": "{style}, top-down view of {desc}, seamless ground texture, flat even surface, game tile",
+        "negative": "objects, characters, perspective, horizon, shadows, text, watermark, border, frame, blurry",
+    },
+}
+
+
+def build_prompt(kind: str, desc: str, style: str) -> tuple[str, str]:
+    k = KINDS[kind]
+    style_text = STYLES.get(style, STYLES["pixel"])[1]
+    return k["prompt"].format(style=style_text, desc=desc.strip()), k["negative"]
+
+
+# ---------------------------------------------------------------------------
+# Library
+# ---------------------------------------------------------------------------
+
+def _new_id(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:32] or "sprite"
+    return f"{time.strftime('%Y%m%d-%H%M%S')}-{slug}-{uuid.uuid4().hex[:4]}"
+
+
+class Library:
+    def __init__(self, root: Path | None = None):
+        self.root = Path(root or paths.library_dir())
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def folder(self, aid: str) -> Path:
+        p = (self.root / aid).resolve()
+        if self.root.resolve() not in p.parents:
+            raise ValueError("bad id")
+        return p
+
+    def load(self, aid: str) -> dict:
+        return json.loads((self.folder(aid) / "asset.json").read_text(encoding="utf-8"))
+
+    def save(self, asset: dict):
+        f = self.folder(asset["id"])
+        f.mkdir(parents=True, exist_ok=True)
+        tmp = f / "asset.json.tmp"
+        tmp.write_text(json.dumps(asset, indent=2), encoding="utf-8")
+        tmp.replace(f / "asset.json")
+
+    def image(self, aid: str, rel: str) -> Image.Image:
+        return Image.open(self.folder(aid) / rel).convert("RGBA")
+
+    def put_image(self, aid: str, rel: str, img: Image.Image):
+        p = self.folder(aid) / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        img.save(p)
+
+    def list(self) -> list[dict]:
+        out = []
+        for d in sorted(self.root.iterdir(), reverse=True):
+            j = d / "asset.json"
+            if j.exists():
+                try:
+                    out.append(json.loads(j.read_text(encoding="utf-8")))
+                except Exception:
+                    pass
+        return out
+
+    def delete(self, aid: str):
+        shutil.rmtree(self.folder(aid), ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# Studio: the actual making
+# ---------------------------------------------------------------------------
+
+class Studio:
+    def __init__(self, library: Library | None = None, engine=None):
+        self.lib = library or Library()
+        self.engine = engine or make_engine()
+        self.settings_path = paths.app_data() / "settings.json"
+        self.settings = self._load_settings()
+
+    # -- settings ----------------------------------------------------------
+    def _load_settings(self) -> dict:
+        s = {}
+        if self.settings_path.exists():
+            try:
+                s = json.loads(self.settings_path.read_text(encoding="utf-8"))
+            except Exception:
+                s = {}
+        if not s.get("unity_project"):
+            home = Path.home()
+            found = unity.find_unity_projects([home / "Paradigm Realm", home, home / "Documents",
+                                               home / "Unity Projects", home / "Documents" / "Unity Projects"])
+            realm = [f for f in found if "paradigm" in f.lower()]
+            s["unity_project"] = (realm or found or [""])[0]
+        s.setdefault("pixels_per_unit", 32)
+        return s
+
+    def save_settings(self, new: dict):
+        self.settings.update({k: v for k, v in new.items() if k in ("unity_project", "pixels_per_unit")})
+        self.settings_path.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
+
+    # -- making single sprites --------------------------------------------
+    def create(self, kind: str, desc: str, style: str = "pixel", size: int | None = None,
+               colors: int | None = None, count: int = 1, seed: int | None = None,
+               reference: Image.Image | None = None, outline: bool | None = None,
+               name: str | None = None, progress=lambda f, m: None) -> list[str]:
+        if kind not in KINDS:
+            raise ValueError(f"unknown kind {kind}")
+        if not desc.strip():
+            raise ValueError("Please describe what you'd like to make.")
+        k = KINDS[kind]
+        size = int(size or k["size"])
+        colors = int(colors or k["colors"])
+        outline = k["outline"] if outline is None else outline
+        prompt, negative = build_prompt(kind, desc, style)
+        ids = []
+        base_seed = random.randrange(2 ** 31) if seed is None else int(seed)
+        for i in range(max(1, min(8, count))):
+            s = base_seed + i * 7919
+            progress(i / count, f"Drawing {i + 1} of {count}…")
+            if kind == "background":
+                w_out, h_out = size, int(size * 9 / 16)
+                raw = self.engine.generate(prompt, negative, width=1344, height=768, seed=s, tileable="x",
+                                           reference=reference)
+                spr = pixel.block_downscale(raw, w_out, h_out, colors=colors)
+            elif kind == "texture":
+                raw = self.engine.generate(prompt, negative, width=1024, height=1024, seed=s, tileable="xy")
+                spr = pixel.block_downscale(raw, size, size, colors=colors)
+            else:
+                ref = None
+                if reference is not None:
+                    ref = Image.new("RGB", reference.size, (255, 255, 255))
+                    ref.paste(reference.convert("RGBA"), mask=reference.convert("RGBA").getchannel("A"))
+                raw = self.engine.generate(prompt, negative, seed=s, reference=ref, strength=0.65)
+                spr = pixel.make_sprite(raw, size, size, colors=colors, outline=outline, anchor=k["anchor"])
+            aid = _new_id(name or desc)
+            asset = {
+                "id": aid, "name": (name or desc.strip())[:60], "kind": kind, "desc": desc, "style": style,
+                "prompt": prompt, "negative": negative, "seed": s, "width": spr.width, "height": spr.height,
+                "colors": colors, "outline": outline, "engine": self.engine.name,
+                "palette": pixel.palette_from_image(spr, colors) if kind not in ("background",) else [],
+                "created": time.strftime("%Y-%m-%d %H:%M:%S"), "animations": {},
+            }
+            self.lib.folder(aid).mkdir(parents=True, exist_ok=True)
+            self.lib.put_image(aid, "sprite.png", spr)
+            raw.save(self.lib.folder(aid) / "ai_picture.jpg", quality=90)
+            self.lib.save(asset)
+            ids.append(aid)
+        progress(1, "Done")
+        return ids
+
+    def remix(self, aid: str, change: str, strength: float = 0.5, progress=lambda f, m: None) -> str:
+        """Make a changed copy (new outfit, different colours…) of a sprite."""
+        a = self.lib.load(aid)
+        spr = self.lib.image(aid, "sprite.png")
+        desc = f"{a['desc']}, {change}"
+        prompt, negative = build_prompt(a["kind"], desc, a["style"])
+        ref = Image.new("RGB", spr.size, (255, 255, 255))
+        ref.paste(spr, mask=spr.getchannel("A"))
+        ref = pixel.upscale(ref, max(1, 1024 // spr.width))
+        progress(0.1, "Redrawing…")
+        raw = self.engine.generate(prompt, negative, seed=a["seed"], reference=ref, strength=strength)
+        k = KINDS[a["kind"]]
+        new = pixel.make_sprite(raw, a["width"], a["height"], colors=a["colors"], outline=a["outline"],
+                                anchor=k["anchor"])
+        nid = _new_id(a["name"] + " " + change)
+        b = dict(a, id=nid, name=f"{a['name']} ({change})"[:60], desc=desc, prompt=prompt,
+                 created=time.strftime("%Y-%m-%d %H:%M:%S"), animations={},
+                 palette=pixel.palette_from_image(new, a["colors"]))
+        self.lib.folder(nid).mkdir(parents=True, exist_ok=True)
+        self.lib.put_image(nid, "sprite.png", new)
+        self.lib.save(b)
+        progress(1, "Done")
+        return nid
+
+    # -- animation ---------------------------------------------------------
+    def animate(self, aid: str, preset: str, frames: int | None = None, use_ai: bool = True,
+                likeness: float = 0.6, progress=lambda f, m: None) -> dict:
+        a = self.lib.load(aid)
+        p = anim.PRESETS[preset]
+        n = int(frames or p.frames)
+        spr = self.lib.image(aid, "sprite.png")
+        if p.uses_ai and use_ai and self.engine.name == "ai":
+            desc = f"{a['desc']}, {p.prompt_hint}"
+            prompt, negative = build_prompt(a["kind"], desc, a["style"])
+            prompt = prompt.replace("standing, ", "")
+            ref = Image.new("RGB", spr.size, (255, 255, 255))
+            ref.paste(spr, mask=spr.getchannel("A"))
+            ref = pixel.upscale(ref, max(1, 1024 // spr.width))
+            poses = anim.pose_frames(preset, n)
+            out = []
+            for i, pts in enumerate(poses):
+                progress(i / n, f"Drawing frame {i + 1} of {n}…")
+                raw = self.engine.generate_pose(prompt, negative, anim.draw_pose(pts), ref, seed=a["seed"],
+                                                likeness=likeness)
+                out.append(pixel.make_sprite(raw, a["width"], a["height"], colors=a["colors"],
+                                             palette=a["palette"] or None, outline=a["outline"],
+                                             anchor="bottom"))
+        else:
+            progress(0.2, "Animating…")
+            out = anim.procedural(preset, spr, n)
+        names = []
+        for i, fr in enumerate(out):
+            rel = f"anim/{preset}_{i}.png"
+            self.lib.put_image(aid, rel, fr)
+            names.append(rel)
+        a = self.lib.load(aid)
+        a["animations"][preset] = {"fps": p.fps, "loop": p.loop, "frames": names,
+                                   "ai": bool(p.uses_ai and use_ai and self.engine.name == "ai")}
+        self.lib.save(a)
+        progress(1, "Done")
+        return a
+
+    def delete_animation(self, aid: str, preset: str):
+        a = self.lib.load(aid)
+        a["animations"].pop(preset, None)
+        self.lib.save(a)
+
+    def set_frame(self, aid: str, preset: str, index: int, img: Image.Image):
+        """Save a hand-touched-up frame (from the pixel editor)."""
+        a = self.lib.load(aid)
+        rel = a["animations"][preset]["frames"][index]
+        self.lib.put_image(aid, rel, img.convert("RGBA"))
+
+    # -- tilesets ----------------------------------------------------------
+    def tileset(self, base_desc: str, top_desc: str, style: str = "pixel", size: int = 32,
+                colors: int = 10, seed: int | None = None, roughness: float = 0.35,
+                name: str | None = None, progress=lambda f, m: None) -> str:
+        seed = random.randrange(2 ** 31) if seed is None else int(seed)
+        progress(0.05, f"Painting {base_desc}…")
+        p1, n1 = build_prompt("texture", base_desc, style)
+        base_raw = self.engine.generate(p1, n1, seed=seed, tileable="xy")
+        progress(0.5, f"Painting {top_desc}…")
+        p2, n2 = build_prompt("texture", top_desc, style)
+        top_raw = self.engine.generate(p2, n2, seed=seed + 1, tileable="xy")
+        progress(0.9, "Cutting the tiles…")
+        both = Image.new("RGB", (2048, 1024))
+        both.paste(base_raw.convert("RGB"), (0, 0))
+        both.paste(top_raw.convert("RGB"), (1024, 0))
+        pal = pixel.palette_from_image(both, colors)
+        base_t = pixel.block_downscale(base_raw, size, size, palette=pal)
+        top_t = pixel.block_downscale(top_raw, size, size, palette=pal)
+        sh, order = tiles.make_blob_tileset(base_t, top_t, size, seed=seed % 1000, roughness=roughness)
+        nm = name or f"{top_desc} on {base_desc}"
+        aid = _new_id(nm)
+        self.lib.folder(aid).mkdir(parents=True, exist_ok=True)
+        self.lib.put_image(aid, "sprite.png", sh)
+        self.lib.put_image(aid, "base.png", base_t)
+        self.lib.put_image(aid, "top.png", top_t)
+        prev = tiles.preview_map(sh, order, size, tiles.SAMPLE_MAP)
+        self.lib.put_image(aid, "preview.png", prev)
+        asset = {"id": aid, "name": nm[:60], "kind": "tileset", "desc": f"{top_desc} on {base_desc}",
+                 "style": style, "seed": seed, "width": size, "height": size, "colors": colors,
+                 "tile_order": order, "roughness": roughness, "palette": pal, "engine": self.engine.name,
+                 "created": time.strftime("%Y-%m-%d %H:%M:%S"), "animations": {}}
+        self.lib.save(asset)
+        progress(1, "Done")
+        return aid
+
+    # -- export ------------------------------------------------------------
+    def _sheet_for(self, a: dict):
+        aid = a["id"]
+        if a["kind"] == "tileset":
+            img = self.lib.image(aid, "sprite.png")
+            size = a["width"]
+            cols = img.width // size
+            rects, masks = [], []
+            nm = unity.safe_name(a["name"])
+            for i, m in enumerate(a["tile_order"]):
+                label = "base" if m < 0 else f"{m:03d}"
+                rects.append({"name": f"{nm}_{label}", "x": (i % cols) * size, "y": (i // cols) * size,
+                              "w": size, "h": size})
+                masks.append(m)
+            return img, rects, [], masks
+        anims = {"idle": [self.lib.image(aid, "sprite.png")]} if not a["animations"] else {}
+        for name, info in a["animations"].items():
+            anims[name] = [self.lib.image(aid, f) for f in info["frames"]]
+        img, layout = sheet.build_sheet(anims)
+        nm = unity.safe_name(a["name"])
+        rects, anim_list = [], []
+        for name, rs in layout["animations"].items():
+            names = []
+            for r in rs:
+                r = dict(r, name=f"{nm}_{r['name']}")
+                rects.append(r)
+                names.append(r["name"])
+            info = a["animations"].get(name, {"fps": 6, "loop": True})
+            anim_list.append({"name": name, "fps": info["fps"], "loop": info["loop"], "frames": names})
+        return img, rects, anim_list, None
+
+    def unity_files(self, aid: str, existing_guids=None):
+        a = self.lib.load(aid)
+        img, rects, anim_list, masks = self._sheet_for(a)
+        kind = "tileset" if a["kind"] == "tileset" else ("character" if a["animations"] else "sprite")
+        default = "idle" if any(x["name"] == "idle" for x in anim_list) else (anim_list[0]["name"] if anim_list else "")
+        ppu = int(self.settings.get("pixels_per_unit", 32))
+        if a["kind"] == "tileset":
+            ppu = a["width"]
+        return unity.build_files(a["name"], kind, img, rects, ppu, animations=anim_list,
+                                 default_animation=default, tile_masks=masks, existing_guids=existing_guids)
+
+    def export_unitypackage(self, aid: str) -> bytes:
+        files, _ = self.unity_files(aid)
+        return unity.write_unitypackage(files)
+
+    def send_to_unity(self, aid: str, project: str | None = None) -> list[str]:
+        project = project or self.settings.get("unity_project")
+        if not project:
+            raise ValueError("Choose your Unity project folder in Settings first.")
+        a = self.lib.load(aid)
+        guids = unity.read_existing_guids(project, a["name"])
+        files, _ = self.unity_files(aid, existing_guids=guids)
+        return unity.write_into_project(files, project)
+
+    def export_sheet(self, aid: str) -> tuple[bytes, str]:
+        a = self.lib.load(aid)
+        img, rects, anim_list, _ = self._sheet_for(a)
+        return sheet.png_bytes(img), json.dumps({"frames": rects, "animations": anim_list}, indent=2)
+
+    def export_gif(self, aid: str, preset: str | None = None) -> bytes:
+        a = self.lib.load(aid)
+        if preset and preset in a["animations"]:
+            info = a["animations"][preset]
+            frames = [self.lib.image(aid, f) for f in info["frames"]]
+            return sheet.animated_gif(frames, info["fps"])
+        return sheet.animated_gif([self.lib.image(aid, "sprite.png")], 1)
+
+
+# ---------------------------------------------------------------------------
+# Background jobs (so the window stays responsive while the AI works)
+# ---------------------------------------------------------------------------
+
+class Jobs:
+    def __init__(self):
+        self.q: queue.Queue = queue.Queue()
+        self.jobs: dict[str, dict] = {}
+        threading.Thread(target=self._worker, daemon=True).start()
+
+    def submit(self, label: str, fn, *args, **kwargs) -> str:
+        jid = uuid.uuid4().hex[:10]
+        self.jobs[jid] = {"id": jid, "label": label, "status": "waiting", "progress": 0.0,
+                          "message": "Waiting…", "result": None, "error": None,
+                          "started": time.time()}
+        self.q.put((jid, fn, args, kwargs))
+        return jid
+
+    def _worker(self):
+        while True:
+            jid, fn, args, kwargs = self.q.get()
+            j = self.jobs[jid]
+            j["status"] = "running"
+
+            def progress(f, m, j=j):
+                j["progress"], j["message"] = float(f), m
+            try:
+                j["result"] = fn(*args, progress=progress, **kwargs)
+                j["status"] = "done"
+                j["progress"] = 1.0
+            except Exception as e:
+                j["status"] = "failed"
+                j["error"] = friendly_error(e)
+                j["detail"] = traceback.format_exc()
+            j["finished"] = time.time()
+
+    def get(self, jid: str) -> dict:
+        j = dict(self.jobs[jid])
+        j.pop("detail", None) if j["status"] != "failed" else None
+        return j
+
+
+def friendly_error(e: Exception) -> str:
+    s = f"{type(e).__name__}: {e}"
+    if "out of memory" in s.lower():
+        return ("The graphics card ran out of memory. Close games or other heavy programs "
+                "and try again.")
+    if isinstance(e, ValueError):
+        return str(e)
+    return "Something went wrong: " + s
