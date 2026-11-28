@@ -247,6 +247,193 @@ def match_facing(frame: Image.Image, anchor: Image.Image) -> Image.Image:
     return Image.fromarray(np.ascontiguousarray(flipped), "RGBA") if _likeness(flipped, a) < _likeness(f, a) else frame
 
 
+# ---------------------------------------------------------------------------
+# Painted sprites: smooth, full colour, no palette
+# ---------------------------------------------------------------------------
+
+def _remove_ground_shadow(rgba: np.ndarray) -> np.ndarray:
+    """The AI often draws a soft grey shadow under the feet. Clear pale, grey
+    pixels in the lowest fifth of the figure that touch the cleared background."""
+    solid = rgba[..., 3] > 0
+    rows = np.where(solid.any(1))[0]
+    if len(rows) == 0:
+        return rgba
+    top, bottom = rows[0], rows[-1]
+    start = int(bottom - (bottom - top) * 0.2)
+    rgb = rgba[..., :3].astype(np.int32)
+    grey = (rgb.max(-1) - rgb.min(-1) < 28) & (rgb.mean(-1) > 120)
+    cand = solid & grey
+    cand[:start] = False
+    h, w = cand.shape
+    seen = np.zeros_like(cand)
+    q: deque = deque()
+    for y in range(start, h):
+        for x in range(w):
+            if cand[y, x] and ((x > 0 and not solid[y, x - 1]) or (x < w - 1 and not solid[y, x + 1])
+                               or (y < h - 1 and not solid[y + 1, x])):
+                seen[y, x] = True
+                q.append((y, x))
+    while q:
+        y, x = q.popleft()
+        for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+            if start <= ny < h and 0 <= nx < w and cand[ny, nx] and not seen[ny, nx]:
+                seen[ny, nx] = True
+                q.append((ny, nx))
+    rgba[seen, 3] = 0
+    return rgba
+
+
+def _components(mask: np.ndarray):
+    """Label 8-connected regions; returns (labels, sizes, boxes)."""
+    h, w = mask.shape
+    label = np.zeros((h, w), dtype=np.int32)
+    sizes, boxes = [0], [None]
+    cur = 0
+    ys, xs = np.nonzero(mask)
+    for y0, x0 in zip(ys.tolist(), xs.tolist()):
+        if label[y0, x0]:
+            continue
+        cur += 1
+        label[y0, x0] = cur
+        q = deque([(y0, x0)])
+        n, t, b, l, r = 0, y0, y0, x0, x0
+        while q:
+            y, x = q.popleft()
+            n += 1
+            t, b, l, r = min(t, y), max(b, y), min(l, x), max(r, x)
+            for ny in (y - 1, y, y + 1):
+                for nx in (x - 1, x, x + 1):
+                    if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not label[ny, nx]:
+                        label[ny, nx] = cur
+                        q.append((ny, nx))
+        sizes.append(n)
+        boxes.append((t, b, l, r))
+    return label, sizes, boxes
+
+
+def _cut_light_background(rgba: np.ndarray) -> np.ndarray:
+    """Painted pictures sit on white that is often shaded grey towards the
+    edges. Clear every pale, colourless pixel reachable from the picture's
+    edge, then any enclosed pale, flat patch (white seen between an arm and a
+    bow, say). Textured pale areas (white fur, silver) are kept."""
+    rgb = rgba[..., :3].astype(np.int32)
+    bright = rgb.mean(-1)
+    pale = (bright > 150) & (rgb.max(-1) - rgb.min(-1) < 34)
+    h, w = pale.shape
+    seen = np.zeros_like(pale)
+    q: deque = deque()
+    for x in range(w):
+        for y in (0, h - 1):
+            if pale[y, x] and not seen[y, x]:
+                seen[y, x] = True
+                q.append((y, x))
+    for y in range(h):
+        for x in (0, w - 1):
+            if pale[y, x] and not seen[y, x]:
+                seen[y, x] = True
+                q.append((y, x))
+    while q:
+        y, x = q.popleft()
+        for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+            if 0 <= ny < h and 0 <= nx < w and pale[ny, nx] and not seen[ny, nx]:
+                seen[ny, nx] = True
+                q.append((ny, nx))
+    # the background's own brightness: enclosed patches must match it and be flat
+    bg = bright[seen].mean() if seen.any() else 250.0
+    rest = pale & ~seen & (np.abs(bright - bg) < 22)
+    label, sizes, _ = _components(rest)
+    for i in range(1, len(sizes)):
+        if sizes[i] >= max(60, h * w // 2000):
+            part = label == i
+            if bright[part].std() < 7:
+                seen |= part
+    rgba[seen, 3] = 0
+    return rgba
+
+
+def _main_figure(rgba: np.ndarray) -> np.ndarray:
+    """Keep the main figure and what it holds; drop extra figures drawn beside
+    it (the AI sometimes draws a sheet of several)."""
+    solid = rgba[..., 3] > 0
+    label, sizes, boxes = _components(solid)
+    if len(sizes) <= 2:
+        return rgba
+    main = int(np.argmax(sizes))
+    t, b, l, r = boxes[main]
+    for i in range(1, len(sizes)):
+        if i == main:
+            continue
+        ti, bi, li, ri = boxes[i]
+        overlaps = not (ri < l or li > r or bi < t or ti > b)
+        if not overlaps or sizes[i] > sizes[main] * 0.35 and not (li >= l and ri <= r):
+            rgba[label == i, 3] = 0
+    return rgba
+
+
+def _resize_premultiplied(img: Image.Image, width: int, height: int) -> Image.Image:
+    """Smooth resize that keeps edges free of dark or white fringes."""
+    a = np.asarray(img.convert("RGBA")).astype(np.float32) / 255.0
+    pm = np.dstack([a[..., :3] * a[..., 3:4], a[..., 3:4]])
+    big = Image.fromarray((pm * 255 + 0.5).astype(np.uint8), "RGBA")
+    small = np.asarray(big.resize((width, height), Image.Resampling.LANCZOS)).astype(np.float32) / 255.0
+    alpha = small[..., 3:4]
+    rgb = np.where(alpha > 1e-3, small[..., :3] / np.maximum(alpha, 1e-3), 0)
+    out = np.dstack([np.clip(rgb, 0, 1), alpha]) * 255 + 0.5
+    return Image.fromarray(out.astype(np.uint8), "RGBA")
+
+
+def make_painted(raw: Image.Image, width: int, height: int, anchor: str = "bottom",
+                 outline: bool = False, transparent: bool = True, work: int = 512) -> Image.Image:
+    """Painted-style recipe: the AI picture keeps its full colour and shading.
+    The plain background is cut away at a working size, the edge that mixed
+    with the background is shaved off, and the figure is scaled smoothly to
+    fill the canvas (feet on the bottom edge for characters)."""
+    if not transparent:
+        return raw.convert("RGBA").resize((width, height), Image.Resampling.LANCZOS)
+    img = raw.convert("RGBA")
+    if max(img.size) > work:
+        s = work / max(img.size)
+        img = img.resize((max(1, round(img.width * s)), max(1, round(img.height * s))), Image.Resampling.LANCZOS)
+    rgba = _cut_light_background(np.asarray(img).copy())
+    if anchor == "bottom":
+        rgba = _remove_ground_shadow(rgba)
+    rgba = _main_figure(rgba)
+    rgba = np.asarray(remove_specks(Image.fromarray(rgba, "RGBA"), min_size=12, keep_ratio=0.03)).copy()
+    solid = rgba[..., 3] > 0
+    inner = solid.copy()
+    inner[1:] &= solid[:-1]
+    inner[:-1] &= solid[1:]
+    inner[:, 1:] &= solid[:, :-1]
+    inner[:, :-1] &= solid[:, 1:]
+    rgba[..., 3] = np.where(inner, 255, 0).astype(np.uint8)
+    cut = Image.fromarray(rgba, "RGBA")
+    canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    box = bbox(cut)
+    if box is None:
+        return canvas
+    part = cut.crop(box)
+    margin = 2 if outline else 1
+    s = min((width - 2 * margin) / part.width, (height - margin - (margin if anchor != "bottom" else 0)) / part.height)
+    nw, nh = max(1, round(part.width * s)), max(1, round(part.height * s))
+    part = _resize_premultiplied(part, nw, nh)
+    x = (width - nw) // 2
+    y = height - nh if anchor == "bottom" else (height - nh) // 2
+    canvas.alpha_composite(part, (x, max(0, y)))
+    if outline:
+        a = np.asarray(canvas).copy()
+        al = a[..., 3].astype(np.float32)
+        grow = al.copy()
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            grow = np.maximum(grow, np.roll(np.roll(al, dy, 0), dx, 1))
+        ring = Image.new("RGBA", canvas.size, (20, 16, 24, 0))
+        ra = np.asarray(ring).copy()
+        ra[..., 3] = grow.astype(np.uint8)
+        under = Image.fromarray(ra, "RGBA")
+        under.alpha_composite(canvas)
+        canvas = under
+    return canvas
+
+
 def upscale(img: Image.Image, factor: int) -> Image.Image:
     """Make a sprite bigger without blurring (for previews and references)."""
     return img.resize((img.width * factor, img.height * factor), Image.Resampling.NEAREST)

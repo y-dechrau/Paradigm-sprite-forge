@@ -25,7 +25,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import __version__, anim, engine, paths
-from .studio import KINDS, STYLES, Jobs, Studio
+from .studio import KINDS, PAINTED_STYLES, STYLES, Jobs, Studio
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 PORT = int(os.environ.get("PSF_PORT", "47615"))
@@ -65,6 +65,7 @@ class App:
             "settings": self.studio.settings,
             "library": paths.to_display_path(self.studio.lib.root),
             "styles": {k: v[0] for k, v in STYLES.items()},
+            "painted_styles": sorted(PAINTED_STYLES),
             "kinds": {k: {"label": v["label"], "size": v["size"], "colors": v["colors"]} for k, v in KINDS.items()},
             "presets": {k: {"label": p.label, "frames": p.frames, "fps": p.fps, "ai": p.uses_ai}
                         for k, p in anim.PRESETS.items()},

@@ -31,7 +31,23 @@ STYLES = {
     "cute": ("Cute / chibi", "cute chibi pixel art, big head, small body, bright friendly colours"),
     "dark": ("Dark fantasy", "dark fantasy pixel art, moody, muted colours, dramatic shading"),
     "cartoon": ("Cartoon", "cartoon game art, bold dark outlines, flat bright colours"),
+    # Painted styles (owner request, 28 Nov 2026): full-colour painted art like
+    # Paradigm Realm's units, drawn without the pixel-art and speed add-ons.
+    "painted": ("Painted (like Paradigm Realm)",
+                "detailed digital painting, painterly fantasy game art, rich lighting and shading, "
+                "crisp clean silhouette, fine detail"),
+    "painted-storybook": ("Painted storybook",
+                          "hand-painted storybook illustration, soft painterly brushwork, warm colours, "
+                          "fantasy game art, clean silhouette"),
+    "painted-dark": ("Painted dark fantasy",
+                     "dark fantasy oil painting, dramatic lighting, muted rich colours, painted game unit art, "
+                     "detailed, clean silhouette"),
 }
+PAINTED_STYLES = {"painted", "painted-storybook", "painted-dark"}
+
+
+def is_painted(style: str) -> bool:
+    return style in PAINTED_STYLES
 
 KINDS = {
     "character": {
@@ -72,7 +88,23 @@ KINDS = {
 def build_prompt(kind: str, desc: str, style: str) -> tuple[str, str]:
     k = KINDS[kind]
     style_text = STYLES.get(style, STYLES["pixel"])[1]
-    return k["prompt"].format(style=style_text, desc=desc.strip()), k["negative"]
+    prompt, negative = k["prompt"].format(style=style_text, desc=desc.strip()), k["negative"]
+    if is_painted(style):
+        # Painted pictures come out close-up and on shaded grounds unless told:
+        # the whole figure, small in the frame, on flat white; one figure only.
+        prompt = prompt.replace("side view, facing right", "three-quarter view, facing right")
+        if kind in ("character", "prop"):
+            prompt += (", full body shot, the whole figure from head to feet in frame, small in the picture "
+                       "with empty space all around, isolated on a flat pure white background")
+        elif kind in ("item", "ui"):
+            prompt += ", the object on its own, nothing else, isolated on a flat pure white background"
+        negative = (negative.replace("realistic, 3d", "3d render")
+                    + ", pixel art, pixelated, low resolution, jpeg artifacts, cropped, close-up, portrait, bust, "
+                      "out of frame, character sheet, multiple views, turnaround, reference sheet, several figures, "
+                      "gradient background, vignette, floor, cast shadow")
+        if kind in ("item", "ui"):
+            negative += ", person, body, face, armour wearer, character"
+    return prompt, negative
 
 
 # ---------------------------------------------------------------------------
@@ -170,9 +202,10 @@ class Studio:
         if not desc.strip():
             raise ValueError("Please describe what you'd like to make.")
         k = KINDS[kind]
-        size = int(size or k["size"])
-        colors = int(colors or k["colors"])
-        outline = k["outline"] if outline is None else outline
+        painted = is_painted(style)
+        size = int(size or (max(k["size"], 128) if painted and kind in ("character", "prop") else k["size"]))
+        colors = 0 if painted else int(colors or k["colors"])
+        outline = (False if painted else k["outline"]) if outline is None else outline
         prompt, negative = build_prompt(kind, desc, style)
         ids = []
         base_seed = random.randrange(2 ** 31) if seed is None else int(seed)
@@ -182,24 +215,33 @@ class Studio:
             if kind == "background":
                 w_out, h_out = size, int(size * 9 / 16)
                 raw = self.engine.generate(prompt, negative, width=1344, height=768, seed=s, tileable="x",
-                                           reference=reference)
-                spr = pixel.block_downscale(raw, w_out, h_out, colors=colors)
+                                           reference=reference, painted=painted)
+                spr = (raw.convert("RGBA").resize((w_out, h_out), Image.Resampling.LANCZOS) if painted
+                       else pixel.block_downscale(raw, w_out, h_out, colors=colors))
             elif kind == "texture":
-                raw = self.engine.generate(prompt, negative, width=1024, height=1024, seed=s, tileable="xy")
-                spr = pixel.block_downscale(raw, size, size, colors=colors)
+                raw = self.engine.generate(prompt, negative, width=1024, height=1024, seed=s, tileable="xy",
+                                           painted=painted)
+                spr = (raw.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS) if painted
+                       else pixel.block_downscale(raw, size, size, colors=colors))
             else:
                 ref = None
                 if reference is not None:
                     ref = Image.new("RGB", reference.size, (255, 255, 255))
                     ref.paste(reference.convert("RGBA"), mask=reference.convert("RGBA").getchannel("A"))
-                raw = self.engine.generate(prompt, negative, seed=s, reference=ref, strength=0.65)
-                spr = pixel.make_sprite(raw, size, size, colors=colors, outline=outline, anchor=k["anchor"])
+                tall = painted and kind in ("character", "prop")
+                raw = self.engine.generate(prompt, negative, seed=s, reference=ref, strength=0.65,
+                                           width=832 if tall else 1024, height=1216 if tall else 1024,
+                                           painted=painted)
+                if painted:
+                    spr = pixel.make_painted(raw, size, size, anchor=k["anchor"], outline=outline)
+                else:
+                    spr = pixel.make_sprite(raw, size, size, colors=colors, outline=outline, anchor=k["anchor"])
             aid = _new_id(name or desc)
             asset = {
                 "id": aid, "name": (name or desc.strip())[:60], "kind": kind, "desc": desc, "style": style,
                 "prompt": prompt, "negative": negative, "seed": s, "width": spr.width, "height": spr.height,
-                "colors": colors, "outline": outline, "engine": self.engine.name,
-                "palette": pixel.palette_from_image(spr, colors) if kind not in ("background",) else [],
+                "colors": colors, "outline": outline, "engine": self.engine.name, "painted": painted,
+                "palette": pixel.palette_from_image(spr, colors) if kind not in ("background",) and not painted else [],
                 "created": time.strftime("%Y-%m-%d %H:%M:%S"), "animations": {},
             }
             self.lib.folder(aid).mkdir(parents=True, exist_ok=True)
@@ -218,16 +260,22 @@ class Studio:
         prompt, negative = build_prompt(a["kind"], desc, a["style"])
         ref = Image.new("RGB", spr.size, (255, 255, 255))
         ref.paste(spr, mask=spr.getchannel("A"))
-        ref = pixel.upscale(ref, max(1, 1024 // spr.width))
+        painted = is_painted(a.get("style", "pixel"))
+        ref = (ref.resize((1024, 1024), Image.Resampling.LANCZOS) if painted
+               else pixel.upscale(ref, max(1, 1024 // spr.width)))
         progress(0.1, "Redrawing…")
-        raw = self.engine.generate(prompt, negative, seed=a["seed"], reference=ref, strength=strength)
+        raw = self.engine.generate(prompt, negative, seed=a["seed"], reference=ref, strength=strength,
+                                   painted=painted)
         k = KINDS[a["kind"]]
-        new = pixel.make_sprite(raw, a["width"], a["height"], colors=a["colors"], outline=a["outline"],
-                                anchor=k["anchor"])
+        if painted:
+            new = pixel.make_painted(raw, a["width"], a["height"], anchor=k["anchor"], outline=a["outline"])
+        else:
+            new = pixel.make_sprite(raw, a["width"], a["height"], colors=a["colors"], outline=a["outline"],
+                                    anchor=k["anchor"])
         nid = _new_id(a["name"] + " " + change)
         b = dict(a, id=nid, name=f"{a['name']} ({change})"[:60], desc=desc, prompt=prompt,
                  created=time.strftime("%Y-%m-%d %H:%M:%S"), animations={},
-                 palette=pixel.palette_from_image(new, a["colors"]))
+                 palette=[] if painted else pixel.palette_from_image(new, a["colors"]))
         self.lib.folder(nid).mkdir(parents=True, exist_ok=True)
         self.lib.put_image(nid, "sprite.png", new)
         self.lib.save(b)
@@ -248,16 +296,22 @@ class Studio:
             negative = negative + ", front view, facing viewer, back view, turned around, facing left"
             ref = Image.new("RGB", spr.size, (255, 255, 255))
             ref.paste(spr, mask=spr.getchannel("A"))
-            ref = pixel.upscale(ref, max(1, 1024 // spr.width))
+            painted = is_painted(a.get("style", "pixel"))
+            ref = (ref.resize((1024, 1024), Image.Resampling.LANCZOS) if painted
+                   else pixel.upscale(ref, max(1, 1024 // spr.width)))
             poses = anim.pose_frames(preset, n)
             out = []
             for i, pts in enumerate(poses):
                 progress(i / n, f"Drawing frame {i + 1} of {n}…")
                 raw = self.engine.generate_pose(prompt, negative, anim.draw_pose(pts), ref, seed=a["seed"],
-                                                likeness=likeness)
-                fr = pixel.make_sprite(raw, a["width"], a["height"], colors=a["colors"],
-                                       palette=a["palette"] or None, outline=a["outline"],
-                                       anchor="bottom")
+                                                likeness=likeness, painted=painted)
+                if painted:
+                    fr = pixel.make_painted(raw, a["width"], a["height"], anchor="bottom",
+                                            outline=a["outline"])
+                else:
+                    fr = pixel.make_sprite(raw, a["width"], a["height"], colors=a["colors"],
+                                           palette=a["palette"] or None, outline=a["outline"],
+                                           anchor="bottom")
                 # keep every frame facing the same way as the first one
                 out.append(pixel.match_facing(fr, out[0]) if out else fr)
         else:
@@ -293,17 +347,22 @@ class Studio:
         seed = random.randrange(2 ** 31) if seed is None else int(seed)
         progress(0.05, f"Painting {base_desc}…")
         p1, n1 = build_prompt("texture", base_desc, style)
-        base_raw = self.engine.generate(p1, n1, seed=seed, tileable="xy")
+        painted = is_painted(style)
+        base_raw = self.engine.generate(p1, n1, seed=seed, tileable="xy", painted=painted)
         progress(0.5, f"Painting {top_desc}…")
         p2, n2 = build_prompt("texture", top_desc, style)
-        top_raw = self.engine.generate(p2, n2, seed=seed + 1, tileable="xy")
+        top_raw = self.engine.generate(p2, n2, seed=seed + 1, tileable="xy", painted=painted)
         progress(0.9, "Cutting the tiles…")
         both = Image.new("RGB", (2048, 1024))
         both.paste(base_raw.convert("RGB"), (0, 0))
         both.paste(top_raw.convert("RGB"), (1024, 0))
         pal = pixel.palette_from_image(both, colors)
-        base_t = pixel.block_downscale(base_raw, size, size, palette=pal)
-        top_t = pixel.block_downscale(top_raw, size, size, palette=pal)
+        if painted:
+            base_t = base_raw.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+            top_t = top_raw.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+        else:
+            base_t = pixel.block_downscale(base_raw, size, size, palette=pal)
+            top_t = pixel.block_downscale(top_raw, size, size, palette=pal)
         sh, order = tiles.make_blob_tileset(base_t, top_t, size, seed=seed % 1000, roughness=roughness)
         nm = name or f"{top_desc} on {base_desc}"
         aid = _new_id(nm)
