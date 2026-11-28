@@ -30,6 +30,11 @@ You can touch up any frame in the built-in pixel editor.
 2. Open it, go to **Settings & AI** and press **Download the AI** (about 11 GB, one time).
    Until then the app works in *demo mode* with simple placeholder pictures.
 
+**If Windows Smart App Control blocks it** (it blocks unsigned programs), run it inside WSL, Windows' built-in Linux, instead:
+open *Terminal*, run `wsl --install`, restart, finish setting up Ubuntu, then in Ubuntu run
+`curl -LsSf https://raw.githubusercontent.com/y-dechrau/paradigm-sprite-forge/main/wsl/setup.sh | bash`.
+It adds the same desktop icon. Your sprites still go to *Documents\Paradigm Sprite Forge* and Unity projects work as normal.
+
 Without the installer: download this repository as a ZIP, unzip it, and double-click `Install.bat`.
 
 **Needs:** Windows 10/11, an NVIDIA graphics card with 8 GB or more (made for the RTX 5060), about 20 GB of free disk space.

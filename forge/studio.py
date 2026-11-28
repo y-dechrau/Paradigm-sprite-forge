@@ -148,11 +148,11 @@ class Studio:
             except Exception:
                 s = {}
         if not s.get("unity_project"):
-            home = Path.home()
+            home = paths.user_home()
             found = unity.find_unity_projects([home / "Paradigm Realm", home, home / "Documents",
                                                home / "Unity Projects", home / "Documents" / "Unity Projects"])
             realm = [f for f in found if "paradigm" in f.lower()]
-            s["unity_project"] = (realm or found or [""])[0]
+            s["unity_project"] = paths.to_display_path((realm or found or [""])[0]) if (realm or found) else ""
         s.setdefault("pixels_per_unit", 32)
         return s
 
@@ -365,7 +365,7 @@ class Studio:
         return unity.write_unitypackage(files)
 
     def send_to_unity(self, aid: str, project: str | None = None) -> list[str]:
-        project = project or self.settings.get("unity_project")
+        project = paths.to_local_path(project or self.settings.get("unity_project") or "")
         if not project:
             raise ValueError("Choose your Unity project folder in Settings first.")
         a = self.lib.load(aid)

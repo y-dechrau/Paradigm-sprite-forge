@@ -63,7 +63,7 @@ class App:
             "gpu": engine.gpu_info(),
             "models": self.downloader.progress(),
             "settings": self.studio.settings,
-            "library": str(self.studio.lib.root),
+            "library": paths.to_display_path(self.studio.lib.root),
             "styles": {k: v[0] for k, v in STYLES.items()},
             "kinds": {k: {"label": v["label"], "size": v["size"], "colors": v["colors"]} for k, v in KINDS.items()},
             "presets": {k: {"label": p.label, "frames": p.frames, "fps": p.fps, "ai": p.uses_ai}
@@ -267,7 +267,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _open_folder(p: Path):
-    if os.name == "nt":
+    if paths.is_wsl():
+        subprocess.Popen(["explorer.exe", paths.to_display_path(p)])
+    elif os.name == "nt":
         os.startfile(str(p))  # noqa: S606 - opens Explorer on the user's own folder
     elif sys.platform == "darwin":
         subprocess.Popen(["open", str(p)])
@@ -297,6 +299,16 @@ def open_window(url: str):
                 subprocess.Popen([str(c), f"--app={url}", f"--user-data-dir={profile}",
                                   "--window-size=1400,900", "--no-first-run"])
                 return
+    if paths.is_wsl():
+        # open Windows' Edge from Linux; Windows forwards localhost to WSL
+        for c in ("/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+                  "/mnt/c/Program Files/Microsoft/Edge/Application/msedge.exe"):
+            if Path(c).exists():
+                subprocess.Popen([c, f"--app={url}", "--window-size=1400,900"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+        subprocess.Popen(["cmd.exe", "/c", "start", "", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
     webbrowser.open(url)
 
 

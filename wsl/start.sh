@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Starts Paradigm Sprite Forge inside WSL and opens its window in Microsoft Edge.
+cd "$HOME/paradigm-sprite-forge"
+winhome="$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r')"
+if [ -n "$winhome" ]; then export PSF_WIN_HOME="$(wslpath "$winhome")"; fi
+exec .venv/bin/python -m forge.server "$@"
