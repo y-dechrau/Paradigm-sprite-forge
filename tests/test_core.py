@@ -108,3 +108,18 @@ def test_studio_end_to_end_demo(studio, tmp_path):
     assert studio.export_gif(aid, "walk")[:3] == b"GIF"
     for kind in ("item", "prop", "ui", "background"):
         assert studio.create(kind, "a thing")
+
+
+def test_match_facing_flips_backwards_frame():
+    from PIL import Image
+    from forge import pixel
+    a = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    for x in range(2, 8):
+        for y in range(4, 16):
+            a.putpixel((x, y), (200, 40, 40, 255))
+    a.putpixel((8, 5), (250, 250, 0, 255))  # nose pointing right
+    back = a.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    fixed = pixel.match_facing(back, a)
+    assert list(fixed.getdata()) == list(a.getdata())
+    same = pixel.match_facing(a, a)
+    assert list(same.getdata()) == list(a.getdata())

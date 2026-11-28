@@ -220,6 +220,33 @@ def make_sprite(raw: Image.Image, width: int, height: int, colors: int = 16,
     return small
 
 
+def _likeness(a: np.ndarray, b: np.ndarray) -> float:
+    """How different two same-size RGBA sprites look (lower = more alike)."""
+    sa, sb = a[..., 3] > 0, b[..., 3] > 0
+    union = sa | sb
+    if not union.any():
+        return 0.0
+    shape = (sa ^ sb).sum() / union.sum()
+    both = sa & sb
+    colour = 0.0
+    if both.any():
+        colour = np.abs(a[both, :3].astype(np.float32) - b[both, :3].astype(np.float32)).mean() / 255
+    return float(shape + colour)
+
+
+def match_facing(frame: Image.Image, anchor: Image.Image) -> Image.Image:
+    """Mirror `frame` if its mirror image looks more like `anchor`.
+
+    The AI sometimes draws a walk frame facing the other way; flipping it
+    back keeps the whole animation walking in one direction."""
+    a = np.asarray(anchor.convert("RGBA"))
+    f = np.asarray(frame.convert("RGBA"))
+    flipped = f[:, ::-1]
+    if a.shape != f.shape:
+        return frame
+    return Image.fromarray(np.ascontiguousarray(flipped), "RGBA") if _likeness(flipped, a) < _likeness(f, a) else frame
+
+
 def upscale(img: Image.Image, factor: int) -> Image.Image:
     """Make a sprite bigger without blurring (for previews and references)."""
     return img.resize((img.width * factor, img.height * factor), Image.Resampling.NEAREST)

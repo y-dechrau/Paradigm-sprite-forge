@@ -245,6 +245,7 @@ class Studio:
             desc = f"{a['desc']}, {p.prompt_hint}"
             prompt, negative = build_prompt(a["kind"], desc, a["style"])
             prompt = prompt.replace("standing, ", "")
+            negative = negative + ", front view, facing viewer, back view, turned around, facing left"
             ref = Image.new("RGB", spr.size, (255, 255, 255))
             ref.paste(spr, mask=spr.getchannel("A"))
             ref = pixel.upscale(ref, max(1, 1024 // spr.width))
@@ -254,9 +255,11 @@ class Studio:
                 progress(i / n, f"Drawing frame {i + 1} of {n}…")
                 raw = self.engine.generate_pose(prompt, negative, anim.draw_pose(pts), ref, seed=a["seed"],
                                                 likeness=likeness)
-                out.append(pixel.make_sprite(raw, a["width"], a["height"], colors=a["colors"],
-                                             palette=a["palette"] or None, outline=a["outline"],
-                                             anchor="bottom"))
+                fr = pixel.make_sprite(raw, a["width"], a["height"], colors=a["colors"],
+                                       palette=a["palette"] or None, outline=a["outline"],
+                                       anchor="bottom")
+                # keep every frame facing the same way as the first one
+                out.append(pixel.match_facing(fr, out[0]) if out else fr)
         else:
             progress(0.2, "Animating…")
             out = anim.procedural(preset, spr, n)

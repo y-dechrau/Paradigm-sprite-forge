@@ -33,10 +33,10 @@ class Preset:
 
 PRESETS: dict[str, Preset] = {p.name: p for p in [
     Preset("idle", "Idle (breathing)", 4, 6, True, False),
-    Preset("walk", "Walk", 8, 10, True, True, "walking"),
-    Preset("run", "Run", 8, 12, True, True, "running fast"),
-    Preset("attack", "Attack (sword swing)", 6, 12, False, True, "swinging a weapon, attacking"),
-    Preset("jump", "Jump", 6, 10, False, True, "jumping"),
+    Preset("walk", "Walk", 8, 10, True, True, "walking, side view, profile facing right"),
+    Preset("run", "Run", 8, 12, True, True, "running fast, side view, profile facing right"),
+    Preset("attack", "Attack (sword swing)", 6, 12, False, True, "swinging a weapon, attacking, side view, profile facing right"),
+    Preset("jump", "Jump", 6, 10, False, True, "jumping, side view, profile facing right"),
     Preset("hurt", "Hurt", 4, 10, False, False),
     Preset("death", "Death", 8, 8, False, False),
 ]}
