@@ -43,7 +43,7 @@ step "Checking the graphics card"
 .venv/bin/python -c "import torch; ok=torch.cuda.is_available(); print('Graphics card:', torch.cuda.get_device_name(0) if ok else 'NOT FOUND (the app will run in demo mode)')"
 
 step "Adding the desktop icon on Windows"
-win_local="$(wslpath "$(cmd.exe /c 'echo %LOCALAPPDATA%' 2>/dev/null | tr -d '\r')")"
+win_local="$(wslpath "$(cmd.exe /c 'echo %LOCALAPPDATA%' </dev/null 2>/dev/null | tr -d '\r')")"
 mkdir -p "$win_local/ParadigmSpriteForge"
 cp windows/icon.ico "$win_local/ParadigmSpriteForge/icon.ico"
 icon_win="$(wslpath -w "$win_local/ParadigmSpriteForge/icon.ico")"
@@ -56,6 +56,6 @@ powershell.exe -NoProfile -Command "
   \$lnk.IconLocation = '$icon_win,0';
   \$lnk.WindowStyle = 7;
   \$lnk.Description = 'Make game sprites, animations and tilesets';
-  \$lnk.Save()"
+  \$lnk.Save()" </dev/null
 
 step "All done! Double-click \"Paradigm Sprite Forge\" on your Windows desktop."

@@ -304,10 +304,10 @@ def open_window(url: str):
         for c in ("/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
                   "/mnt/c/Program Files/Microsoft/Edge/Application/msedge.exe"):
             if Path(c).exists():
-                subprocess.Popen([c, f"--app={url}", "--window-size=1400,900"],
+                subprocess.Popen([c, f"--app={url}", "--window-size=1400,900"], stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return
-        subprocess.Popen(["cmd.exe", "/c", "start", "", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(["cmd.exe", "/c", "start", "", url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return
     webbrowser.open(url)
 
