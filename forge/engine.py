@@ -323,6 +323,7 @@ class AIEngine:
                                            image_encoder_folder="models/image_encoder")
             self._active = None
             self.ip_loaded = True
+            self._ip_cache = None
         elif not on and self.ip_loaded:
             self.pose_pipe.unload_ip_adapter()
             self._active = None
@@ -384,6 +385,26 @@ class AIEngine:
             return self._with_memory_fallback(
                 lambda: self._generate_pose(prompt, negative, pose, reference, seed, steps, pose_strength, likeness))
 
+    def _ip_embeds(self, reference: Image.Image) -> dict:
+        """Look at the reference character once per animation, not once per frame.
+
+        Running the picture-reading model for every frame cost time and moved
+        another ~1 GB on and off the graphics card each frame."""
+        import hashlib
+        key = hashlib.sha1(reference.convert("RGB").tobytes()).hexdigest() + str(self.painted)
+        cached = getattr(self, "_ip_cache", None)
+        if cached and cached[0] == key:
+            return {"ip_adapter_image_embeds": cached[1]}
+        try:
+            cfg = (PAINT_GUIDANCE if self.painted else 1.5) > 1
+            embeds = self.pose_pipe.prepare_ip_adapter_image_embeds(
+                reference.convert("RGB"), None, self.pose_pipe._execution_device, 1, cfg)
+            self._ip_cache = (key, embeds)
+            return {"ip_adapter_image_embeds": embeds}
+        except Exception:  # older/newer diffusers: fall back to the slow way
+            self._ip_cache = None
+            return {"ip_adapter_image": reference.convert("RGB")}
+
     def _generate_pose(self, prompt, negative, pose, reference, seed, steps, pose_strength, likeness):
         import torch
         if True:
@@ -392,7 +413,7 @@ class AIEngine:
             kw = {}
             if reference is not None:
                 self.pose_pipe.set_ip_adapter_scale(likeness)
-                kw["ip_adapter_image"] = reference.convert("RGB")
+                kw.update(self._ip_embeds(reference))
             img = self.pose_pipe(prompt=prompt, negative_prompt=negative, image=pose,
                                  width=pose.width, height=pose.height,
                                  num_inference_steps=steps,

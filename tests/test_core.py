@@ -166,3 +166,22 @@ def test_match_facing_flips_backwards_frame():
     assert list(fixed.getdata()) == list(a.getdata())
     same = pixel.match_facing(a, a)
     assert list(same.getdata()) == list(a.getdata())
+
+
+def test_white_robe_on_white_background_survives():
+    from PIL import Image, ImageDraw
+    from forge import pixel
+    raw = Image.new("RGB", (1024, 1024), (252, 252, 250))
+    d = ImageDraw.Draw(raw)
+    # a white robe with only a thin grey outline, plus a dark head
+    d.rectangle((380, 300, 640, 950), fill=(246, 246, 240), outline=(170, 170, 175), width=3)
+    d.ellipse((440, 160, 580, 300), fill=(90, 60, 40))
+    spr = pixel.make_sprite(raw, 64, 64, colors=12)
+    a = spr.getchannel("A")
+    box = a.getbbox()
+    assert box is not None
+    w, h = box[2] - box[0], box[3] - box[1]
+    # the robe body must still be there (not just the head)
+    assert h > 45 and w > 12, (w, h)  # the old way kept only the 9 px head
+    solid = sum(1 for v in a.getdata() if v)
+    assert solid > 0.6 * (w * h) * 0.8

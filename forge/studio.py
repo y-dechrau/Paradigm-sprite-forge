@@ -299,10 +299,17 @@ class Studio:
             painted = is_painted(a.get("style", "pixel"))
             ref = (ref.resize((1024, 1024), Image.Resampling.LANCZOS) if painted
                    else pixel.upscale(ref, max(1, 1024 // spr.width)))
-            poses = anim.pose_frames(preset, n)
+            # pixel sprites end up 64 px tall, so 768 px pictures are plenty and
+            # about 1.7x quicker than 1024; painted art keeps full size
+            poses = anim.pose_frames(preset, n, size=1024 if painted else 768)
             out = []
+            t0 = time.time()
             for i, pts in enumerate(poses):
-                progress(i / n, f"Drawing frame {i + 1} of {n}…")
+                left = ""
+                if i:
+                    secs = (time.time() - t0) / i * (n - i)
+                    left = f" about {max(1, round(secs / 60))} min left" if secs >= 60 else f" about {int(secs)} s left"
+                progress(i / n, f"Drawing frame {i + 1} of {n}…{left}")
                 raw = self.engine.generate_pose(prompt, negative, anim.draw_pose(pts), ref, seed=a["seed"],
                                                 likeness=likeness, painted=painted)
                 if painted:

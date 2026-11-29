@@ -121,6 +121,57 @@ def remove_background(img: Image.Image, tolerance: float = 48.0) -> Image.Image:
     return Image.fromarray(rgba, "RGBA")
 
 
+def background_mask(img: Image.Image, tolerance: float = 40.0, edge: float = 10.0,
+                    work: int = 512) -> Image.Image:
+    """Find the plain background on the big AI picture, before shrinking.
+
+    Shrinking first blends a white robe's thin outline away, so a white
+    character on a white background used to lose parts of itself. Here the
+    fill only crosses pixels that are both close to the background colour
+    AND part of a flat area (tiny change to their neighbours), so it stops
+    at even a faint outline. Returns an L mask, 255 = background."""
+    rgb_full = img.convert("RGB")
+    s = min(1.0, work / max(rgb_full.size))
+    small = rgb_full.resize((max(1, int(rgb_full.width * s)), max(1, int(rgb_full.height * s))),
+                            Image.Resampling.BILINEAR) if s < 1 else rgb_full
+    rgb = np.asarray(small).astype(np.float32)
+    bg = _border_color(rgb)
+    close = np.sqrt(((rgb - bg) ** 2).sum(-1)) < tolerance
+    # largest colour step to the 4 neighbours
+    step = np.zeros(close.shape, dtype=np.float32)
+    d = np.abs(rgb[1:] - rgb[:-1]).max(-1)
+    step[1:] = np.maximum(step[1:], d)
+    step[:-1] = np.maximum(step[:-1], d)
+    d = np.abs(rgb[:, 1:] - rgb[:, :-1]).max(-1)
+    step[:, 1:] = np.maximum(step[:, 1:], d)
+    step[:, :-1] = np.maximum(step[:, :-1], d)
+    flat = close & (step < edge)
+    seen = np.zeros_like(flat)
+    seen[0], seen[-1], seen[:, 0], seen[:, -1] = flat[0], flat[-1], flat[:, 0], flat[:, -1]
+    while True:  # grow the fill one pixel at a time (fast in NumPy)
+        grow = seen.copy()
+        grow[1:] |= seen[:-1]
+        grow[:-1] |= seen[1:]
+        grow[:, 1:] |= seen[:, :-1]
+        grow[:, :-1] |= seen[:, 1:]
+        grow &= flat
+        if (grow == seen).all():
+            break
+        seen = grow
+    # eat the soft fringe: one more step into background-coloured pixels
+    fringe = seen.copy()
+    fringe[1:] |= seen[:-1]
+    fringe[:-1] |= seen[1:]
+    fringe[:, 1:] |= seen[:, :-1]
+    fringe[:, :-1] |= seen[:, 1:]
+    seen = seen | (fringe & close)
+    if seen.mean() < 0.15:
+        # the background was too noisy for the careful fill: use the plain one
+        seen = np.asarray(remove_background(small, tolerance))[..., 3] == 0
+    mask = Image.fromarray((seen * 255).astype(np.uint8), "L")
+    return mask.resize(rgb_full.size, Image.Resampling.NEAREST) if s < 1 else mask
+
+
 def remove_specks(img: Image.Image, min_size: int = 3, keep_ratio: float = 0.08) -> Image.Image:
     """Delete floating islands of pixels left over from the background:
     anything smaller than `min_size` pixels or than `keep_ratio` of the main
@@ -205,14 +256,17 @@ def make_sprite(raw: Image.Image, width: int, height: int, colors: int = 16,
                 palette=None, transparent: bool = True, outline: bool = False,
                 anchor: str = "bottom") -> Image.Image:
     """The full clean-up recipe: AI picture in, game-ready sprite out."""
-    # one extra colour is spent on the plain background, which is removed later
-    n = colors + 1 if (transparent and palette is None) else colors
-    if transparent and palette is not None:
-        bg = _border_color(np.asarray(raw.convert("RGB")).astype(np.float32))
-        palette = list(palette) + [tuple(int(v) for v in bg)]
-    small = block_downscale(raw, width, height, colors=n, palette=palette)
     if transparent:
-        small = remove_background(small)
+        # cut the background out on the big picture first (keeps pale colours)
+        cut = raw.convert("RGBA")
+        cut.putalpha(Image.eval(background_mask(raw), lambda v: 255 - v))
+        if cut.getchannel("A").getbbox() is None:  # nothing left: fall back
+            cut = raw
+        raw = cut
+    small = block_downscale(raw, width, height, colors=colors, palette=palette)
+    if transparent:
+        if raw.mode != "RGBA" or raw.getchannel("A").getextrema()[0] == 255:
+            small = remove_background(small)  # the fallback path
         small = remove_specks(small)
         small = place_on_canvas(small, width, height, anchor=anchor, margin=1 if outline else 0)
         if outline:
