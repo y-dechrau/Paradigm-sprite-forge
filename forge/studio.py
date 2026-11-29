@@ -492,6 +492,10 @@ class Studio:
                 fig = pixel.apply_palette(fig, a["palette"])
             new = Image.new("RGBA", fr.size, (0, 0, 0, 0))
             new.alpha_composite(fig, (box[0], box[1]))
+            # Only the legs and lower robe move, so only they are taken from the
+            # repaint; the head, face and upper body stay the original pixels
+            # (no shimmer), blended over a short band at the waist.
+            new = _blend_lower(fr, new, top=box[1], height=box[3] - box[1])
             if a.get("outline") and not painted:
                 new = pixel.add_outline(new)
             out.append(new)
@@ -641,6 +645,18 @@ class Studio:
 # ---------------------------------------------------------------------------
 # Background jobs (so the window stays responsive while the AI works)
 # ---------------------------------------------------------------------------
+
+def _blend_lower(guide: Image.Image, painted: Image.Image, top: int, height: int,
+                 start: float = 0.50, band: float = 0.10) -> Image.Image:
+    import numpy as np
+    g = np.asarray(guide.convert("RGBA")).astype(np.float32)
+    p = np.asarray(painted.convert("RGBA")).astype(np.float32)
+    y = np.arange(g.shape[0], dtype=np.float32)[:, None, None]
+    y0 = top + height * start
+    w = np.clip((y - y0) / max(1.0, height * band), 0, 1)  # 0 = keep original, 1 = repaint
+    out = g * (1 - w) + p * w
+    return Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGBA")
+
 
 class JobCancelled(Exception):
     pass

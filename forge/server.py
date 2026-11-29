@@ -352,6 +352,12 @@ def serve(open_ui: bool = True, port: int = PORT):
                 dl = app.downloader.thread and app.downloader.thread.is_alive()
                 if app.pinged and not busy and not dl and time.time() - app.last_ping > 240:
                     os._exit(0)
+                # give the AI's memory back when nothing has been made for 10 minutes
+                done = [j.get("finished", 0) for j in app.jobs.jobs.values()]
+                eng = app.studio.engine
+                if (not busy and done and time.time() - max(done) > 600
+                        and getattr(eng, "pipe", None) is not None and hasattr(eng, "unload")):
+                    eng.unload()
         threading.Thread(target=watchdog, daemon=True).start()
     try:
         httpd.serve_forever()
