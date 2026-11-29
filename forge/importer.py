@@ -117,6 +117,11 @@ def _slice_from_json(sheet: Image.Image, meta: dict) -> dict[str, list[Image.Ima
 def _slice_strip(sheet: Image.Image) -> list[Image.Image] | None:
     """A single row of square frames (e.g. 512x64 = 8 frames of 64x64)."""
     w, h = sheet.size
+    alpha = np.asarray(sheet.convert("RGBA"))[..., 3]
+    # real strips are small frames on a see-through background; big opaque
+    # pictures (maps, concept sheets) are never split
+    if h > 256 or (alpha > 0).mean() > 0.9:
+        return None
     if h >= 8 and w > h and w % h == 0 and 2 <= w // h <= 32:
         frames = [sheet.crop((i * h, 0, (i + 1) * h, h)) for i in range(w // h)]
         if all(pixel.bbox(f) for f in frames):
