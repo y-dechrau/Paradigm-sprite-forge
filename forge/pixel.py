@@ -454,6 +454,18 @@ def make_painted(raw: Image.Image, width: int, height: int, anchor: str = "botto
     flat_bg = np.asarray(background_mask(img.convert("RGB"), tolerance=30, edge=8)) > 0
     if flat_bg.mean() < 0.95:
         rgba[flat_bg, 3] = 0
+        # backdrop trapped in pockets (between the robe and a staff, say):
+        # enclosed, flat patches of the same colour as the removed backdrop
+        if flat_bg.any():
+            rgb = np.asarray(img.convert("RGB")).astype(np.int32)
+            bgc = np.median(rgb[flat_bg], axis=0)
+            near = (np.abs(rgb - bgc).max(-1) <= 12) & (rgba[..., 3] > 0)
+            label, sizes, _ = _components(near)
+            for i in range(1, len(sizes)):
+                if sizes[i] >= 30:
+                    part = label == i
+                    if rgb[part].std(0).max() < 6:
+                        rgba[part, 3] = 0
     if anchor == "bottom":
         rgba = _remove_ground_shadow(rgba)
     rgba = _main_figure(rgba)

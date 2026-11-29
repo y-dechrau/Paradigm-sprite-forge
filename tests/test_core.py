@@ -290,3 +290,20 @@ def test_painted_grey_backdrop_is_removed():
     assert a.getpixel((2, 64)) == 0 and a.getpixel((125, 64)) == 0
     assert a.getpixel((64, 100)) == 255
     assert pixel.draft_problem(raw, spr) == ""
+
+
+def test_painted_backdrop_pocket_is_removed():
+    from PIL import Image, ImageDraw
+    from forge import pixel
+    raw = Image.new("RGB", (832, 1216), (143, 136, 136))
+    d = ImageDraw.Draw(raw)
+    d.rectangle((300, 300, 500, 1150), fill=(150, 30, 40))     # robe
+    d.ellipse((340, 170, 460, 300), fill=(225, 190, 160))      # head
+    d.rectangle((560, 150, 575, 1150), fill=(200, 170, 60))    # staff
+    d.rectangle((500, 900, 560, 920), fill=(225, 190, 160))    # hand: closes the pocket at the top
+    d.rectangle((500, 1140, 575, 1150), fill=(90, 60, 40))     # ground line: closes it below
+    spr = pixel.make_painted(raw, 128, 128)
+    box = spr.getchannel("A").getbbox()
+    # a pixel inside the pocket (between robe and staff, below the hand) is see-through
+    x = box[0] + round((530 - 300) / (575 - 300) * (box[2] - box[0]))
+    assert spr.getchannel("A").getpixel((x, 118)) == 0
