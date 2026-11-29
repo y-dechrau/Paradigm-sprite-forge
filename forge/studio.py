@@ -54,14 +54,14 @@ def is_painted(style: str) -> bool:
 
 KINDS = {
     "character": {
+        # The text model only reads about the first 75 words' worth of the
+        # prompt, so the layout (plain background, whole body, angle) comes
+        # first and the art style last.
         "label": "Character", "size": 64, "colors": 16, "outline": True, "anchor": "bottom",
-        "prompt": "{style}, {desc}, one single character, full body, three-quarter view facing right, "
-                  "body turned to the right, standing, whole body from head to feet with the feet visible "
-                  "and empty space below them, centered, plain white background",
-        "negative": "multiple characters, crowd, cropped, cut off, text, watermark, signature, frame, "
-                    "border, scenery, background details, ground shadow, blurry, photo, realistic, 3d, "
-                    "front view, facing viewer, facing camera, symmetrical, back view, facing left, feet cut off, "
-                    "out of frame",
+        "prompt": "{desc}, one character alone on a plain flat white background, full body from head to feet, "
+                  "feet visible, three-quarter view facing right, {style}",
+        "negative": "frame, border, card, backdrop, scenery, background, cropped, feet cut off, multiple characters, "
+                    "front view, facing left, back view, text, watermark, signature, ground shadow, blurry, photo, 3d",
     },
     "item": {
         "label": "Item / icon", "size": 32, "colors": 12, "outline": True, "anchor": "center",
@@ -99,12 +99,14 @@ def build_prompt(kind: str, desc: str, style: str) -> tuple[str, str]:
         # Painted pictures come out close-up and on shaded grounds unless told:
         # the whole figure, small in the frame, on flat white; one figure only.
         prompt = prompt.replace("side view, facing right", "three-quarter view, facing right")
-        if kind in ("character", "prop"):
+        if kind == "character":
+            prompt = prompt.replace("feet visible,", "feet visible, small in the picture,")
+        elif kind == "prop":
             prompt += (", full body shot, the whole figure from head to feet in frame, small in the picture "
                        "with empty space all around, isolated on a flat pure white background")
         elif kind in ("item", "ui"):
             prompt += ", the object on its own, nothing else, isolated on a flat pure white background"
-        negative = (negative.replace("realistic, 3d", "3d render")
+        negative = (negative.replace("realistic, 3d", "3d render").replace("photo, 3d", "photo, 3d render")
                     + ", pixel art, pixelated, low resolution, jpeg artifacts, cropped, close-up, portrait, bust, "
                       "out of frame, character sheet, multiple views, turnaround, reference sheet, several figures, "
                       "gradient background, vignette, floor, cast shadow")
