@@ -308,7 +308,7 @@ def walk_cycle(sprite: Image.Image, frames: int = 8, run: bool = False) -> list[
                     sheared = _shift(sheared, 0, -up)
                     sheared[:hip] = 0
                 if dark:
-                    sheared = np.asarray(_tint(Image.fromarray(sheared, "RGBA"), (20, 16, 30), 0.22))
+                    sheared = np.asarray(_tint(Image.fromarray(sheared, "RGBA"), (20, 16, 30), 0.08))
                 frame = _over(frame, sheared)
         body = _shear_rows(upper, top, hip, lambda y: lean * (1 - (y - top) / max(1, hip - top))) if lean else upper
         frame = _over(frame, _shift(body, 0, body_dy))
