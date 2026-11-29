@@ -488,6 +488,40 @@ def make_painted(raw: Image.Image, width: int, height: int, anchor: str = "botto
     return canvas
 
 
+def side_on_score(img: Image.Image) -> float:
+    """How side-on (profile) a character looks: 0 = facing the viewer.
+
+    Looks only at the head, where it matters most: a face seen from the
+    front is a mirror image of itself, a profile isn't (nose one side, hair
+    the other). Thin upright things like a staff are ignored."""
+    a = np.asarray(img.convert("RGBA")).astype(np.float32)
+    solid = a[..., 3] > 0
+    rows = np.where(solid.any(1))[0]
+    if len(rows) < 4:
+        return 0.0
+    top, bottom = rows[0], rows[-1] + 1
+    band = solid[top:top + max(3, int((bottom - top) * 0.22))].copy()
+    # drop thin vertical strokes (staffs, spears): keep runs of >= 3 pixels
+    wide = band.copy()
+    wide[:, 1:-1] = band[:, :-2] & band[:, 1:-1] & band[:, 2:]
+    grow = wide.copy()
+    grow[:, 1:] |= wide[:, :-1]
+    grow[:, :-1] |= wide[:, 1:]
+    band &= grow
+    cols = np.where(band.any(0))[0]
+    if len(cols) < 3:
+        return 0.0
+    x0, x1 = cols[0], cols[-1] + 1
+    m = band[:, x0:x1]
+    rgb = a[top:top + band.shape[0], x0:x1, :3]
+    fm, frgb = m[:, ::-1], rgb[:, ::-1]
+    union = m | fm
+    shape = (m ^ fm).sum() / max(1, union.sum())
+    both = m & fm
+    colour = (np.abs(rgb[both] - frgb[both]).mean() / 255) if both.any() else 0.0
+    return float(shape + colour)
+
+
 def upscale(img: Image.Image, factor: int) -> Image.Image:
     """Make a sprite bigger without blurring (for previews and references)."""
     return img.resize((img.width * factor, img.height * factor), Image.Resampling.NEAREST)

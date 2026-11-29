@@ -231,6 +231,8 @@ class Handler(BaseHTTPRequestHandler):
                     a["name"] = (b.get("name") or a["name"]).strip()[:60]
                     st.lib.save(a)
                     return self._json(a)
+                if action == "add_left":
+                    return self._json(st.add_left_versions(aid))
                 if action == "delete_animation":
                     st.delete_animation(aid, b["preset"])
                     return self._json(st.lib.load(aid))

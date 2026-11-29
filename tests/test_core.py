@@ -125,7 +125,7 @@ def test_painted_cut_clears_shaded_ground_and_extra_figures():
 def test_painted_style_in_studio(studio):
     from forge.studio import build_prompt
     p, n = build_prompt("character", "a knight", "painted")
-    assert "three-quarter" in p and "pixel art" in n
+    assert "side view, profile" in p and "pixel art" in n  # characters stay side-on to walk
     aid = studio.create("character", "a knight", style="painted")[0]
     a = studio.lib.load(aid)
     assert a["painted"] and a["width"] == 128 and a["palette"] == [] and a["outline"] is False
@@ -207,3 +207,28 @@ def test_walk_steps_instead_of_squashing():
     # the head is never resized: its pixels are identical, only moved
     heads = [f.crop((0, 0, 64, 16)).getchannel("A").getbbox() for f in frames]
     assert len({h[2] - h[0] for h in heads}) == 1
+
+
+def test_side_on_score_and_left_copies(tmp_path):
+    from PIL import Image, ImageDraw
+    from forge import pixel
+    from forge.engine import DemoEngine
+    from forge.studio import Library, Studio
+    front = Image.new("RGBA", (64, 64))
+    d = ImageDraw.Draw(front)
+    d.polygon([(24, 22), (40, 22), (46, 62), (18, 62)], fill=(240, 240, 235, 255))
+    d.ellipse((26, 6, 38, 22), fill=(220, 180, 140, 255))
+    d.line((50, 4, 50, 62), fill=(120, 80, 40, 255), width=2)  # a staff doesn't count
+    side = front.copy()
+    ImageDraw.Draw(side).pieslice((24, 4, 36, 20), 90, 270, fill=(90, 70, 50, 255))
+    assert pixel.side_on_score(front) < 0.05 < 0.25 < pixel.side_on_score(side)
+
+    st = Studio(Library(tmp_path / "lib"), DemoEngine())
+    (aid,) = st.create("character", "a priest", count=1)
+    st.animate(aid, "walk")
+    a = st.add_left_versions(aid)
+    assert len(a["animations"]["walk_left"]["frames"]) == 8
+    r = st.lib.image(aid, a["animations"]["walk"]["frames"][2])
+    l = st.lib.image(aid, a["animations"]["walk_left"]["frames"][2])
+    assert list(l.transpose(Image.Transpose.FLIP_LEFT_RIGHT).getdata()) == list(r.getdata())
+    st.unity_files(aid)

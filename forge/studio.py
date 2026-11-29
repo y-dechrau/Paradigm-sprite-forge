@@ -46,16 +46,20 @@ STYLES = {
 PAINTED_STYLES = {"painted", "painted-storybook", "painted-dark"}
 
 
+SIDE_ON_ENOUGH = 0.25  # side_on_score above this reads as a profile
+
+
 def is_painted(style: str) -> bool:
     return style in PAINTED_STYLES
 
 KINDS = {
     "character": {
         "label": "Character", "size": 64, "colors": 16, "outline": True, "anchor": "bottom",
-        "prompt": "{style}, {desc}, one single character, full body, side view, facing right, "
-                  "standing, centered, plain white background",
+        "prompt": "{style}, {desc}, one single character, full body, side view, profile, facing right, "
+                  "seen from the side, standing, centered, plain white background",
         "negative": "multiple characters, crowd, cropped, cut off, text, watermark, signature, frame, "
-                    "border, scenery, background details, ground shadow, blurry, photo, realistic, 3d",
+                    "border, scenery, background details, ground shadow, blurry, photo, realistic, 3d, "
+                    "front view, facing viewer, looking at viewer, facing camera, symmetrical",
     },
     "item": {
         "label": "Item / icon", "size": 32, "colors": 12, "outline": True, "anchor": "center",
@@ -92,7 +96,8 @@ def build_prompt(kind: str, desc: str, style: str) -> tuple[str, str]:
     if is_painted(style):
         # Painted pictures come out close-up and on shaded grounds unless told:
         # the whole figure, small in the frame, on flat white; one figure only.
-        prompt = prompt.replace("side view, facing right", "three-quarter view, facing right")
+        if kind != "character":  # characters stay strictly side-on so they can walk left/right
+            prompt = prompt.replace("side view, facing right", "three-quarter view, facing right")
         if kind in ("character", "prop"):
             prompt += (", full body shot, the whole figure from head to feet in frame, small in the picture "
                        "with empty space all around, isolated on a flat pure white background")
@@ -229,13 +234,28 @@ class Studio:
                     ref = Image.new("RGB", reference.size, (255, 255, 255))
                     ref.paste(reference.convert("RGBA"), mask=reference.convert("RGBA").getchannel("A"))
                 tall = painted and kind in ("character", "prop")
-                raw = self.engine.generate(prompt, negative, seed=s, reference=ref, strength=0.65,
-                                           width=832 if tall else 1024, height=1216 if tall else 1024,
-                                           painted=painted)
-                if painted:
-                    spr = pixel.make_painted(raw, size, size, anchor=k["anchor"], outline=outline)
-                else:
-                    spr = pixel.make_sprite(raw, size, size, colors=colors, outline=outline, anchor=k["anchor"])
+                # Characters must be side-on to walk left and right. The AI
+                # often draws them facing us anyway, so draw up to 3 and keep
+                # the most side-on one (stopping early when one is clearly side-on).
+                tries = 3 if (kind == "character" and reference is None and self.engine.name == "ai") else 1
+                best = None
+                for t in range(tries):
+                    st = s + t * 104729
+                    if t:
+                        progress(i / count, f"Drawing {i + 1} of {count}… (making sure it's side-on, try {t + 1})")
+                    raw = self.engine.generate(prompt, negative, seed=st, reference=ref, strength=0.65,
+                                               width=832 if tall else 1024, height=1216 if tall else 1024,
+                                               painted=painted)
+                    if painted:
+                        spr = pixel.make_painted(raw, size, size, anchor=k["anchor"], outline=outline)
+                    else:
+                        spr = pixel.make_sprite(raw, size, size, colors=colors, outline=outline, anchor=k["anchor"])
+                    score = pixel.side_on_score(spr) if tries > 1 else 1.0
+                    if best is None or score > best[0]:
+                        best = (score, raw, spr, st)
+                    if score >= SIDE_ON_ENOUGH:
+                        break
+                _, raw, spr, s = best
             aid = _new_id(name or desc)
             asset = {
                 "id": aid, "name": (name or desc.strip())[:60], "kind": kind, "desc": desc, "style": style,
@@ -334,6 +354,23 @@ class Studio:
                                    "ai": bool(p.uses_ai and use_ai and self.engine.name == "ai")}
         self.lib.save(a)
         progress(1, "Done")
+        return a
+
+    def add_left_versions(self, aid: str) -> dict:
+        """Mirror every animation so the character can walk left as well as
+        right (walk -> walk_left, …)."""
+        a = self.lib.load(aid)
+        for key, an in list(a["animations"].items()):
+            if key.endswith("_left"):
+                continue
+            rels = []
+            for i, rel in enumerate(an["frames"]):
+                fr = self.lib.image(aid, rel).transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                nrel = f"anim/{key}_left_{i}.png"
+                self.lib.put_image(aid, nrel, fr)
+                rels.append(nrel)
+            a["animations"][f"{key}_left"] = dict(an, frames=rels)
+        self.lib.save(a)
         return a
 
     def delete_animation(self, aid: str, preset: str):

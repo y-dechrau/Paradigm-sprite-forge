@@ -278,12 +278,14 @@ function renderAnimButtons() {
     box.appendChild(b);
   }
   $("#anim-ai-row").hidden = !ai;
+  $("#add-left").hidden = !Object.keys(cur.animations).some((k) => !k.endsWith("_left"));
   $("#anim-hint").textContent = "Animations are built from your sprite in a few seconds and keep it exactly the same: legs step, robes swing, the body bobs." +
     (ai ? " Tick the box below to have the AI redraw each frame instead." : "");
   const tabs = [];
   if (cur.kind === "tileset") tabs.push(["__preview", "Sample map"], ["__sheet", "All tiles"]);
   else tabs.push(["__still", "Sprite"]);
-  for (const k of Object.keys(cur.animations)) tabs.push([k, STATUS.presets[k] ? STATUS.presets[k].label.split(" (")[0] : k]);
+  const label = (k) => { const b = k.replace(/_left$/, ""); const l = STATUS.presets[b] ? STATUS.presets[b].label.split(" (")[0] : b; return k.endsWith("_left") ? `${l} ←` : l; };
+  for (const k of Object.keys(cur.animations)) tabs.push([k, label(k)]);
   chips($("#d-anims"), tabs, curAnim || (cur.kind === "tileset" ? "__preview" : "__still"), (k) => selectAnim(k));
 }
 
@@ -514,3 +516,11 @@ $("#import-files").onclick = () => $("#import-input").click();
 $("#import-folder").onclick = () => $("#import-dir").click();
 $("#import-input").onchange = (e) => { importFiles(e.target.files); e.target.value = ""; };
 $("#import-dir").onchange = (e) => { importFiles(e.target.files); e.target.value = ""; };
+
+$("#add-left").onclick = async () => {
+  try {
+    cur = await api(`/api/asset/${cur.id}/add_left`, {});
+    renderAnimButtons();
+    toast("Added left-facing copies (for example walk_left).");
+  } catch (e) { toast(e.message, true); }
+};
