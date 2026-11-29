@@ -202,6 +202,31 @@ def set_tileable(modules, x: bool, y: bool):
 PAINT_STEPS = 28
 PAINT_GUIDANCE = 6.0
 
+STOP = threading.Event()  # set to stop the current picture mid-way
+
+
+class Stopped(Exception):
+    pass
+
+
+def _stop_check(pipe, step, timestep, kwargs):
+    if STOP.is_set():
+        raise Stopped()
+    return kwargs
+
+
+def _log_memory(what: str):
+    """One line in the log about memory use (helps on 8 GB cards)."""
+    try:
+        import resource
+        import torch
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2
+        gpu = torch.cuda.memory_allocated() / 1024 ** 3 if torch.cuda.is_available() else 0
+        print(f"[memory] {what}: peak RAM {rss:.1f} GB, GPU {gpu:.1f} GB", flush=True)
+    except Exception:
+        pass
+
+
 class AIEngine:
     name = "ai"
 
@@ -254,7 +279,7 @@ class AIEngine:
                 # turns that into a normal out-of-memory error, which we handle
                 # by letting every part take turns on the card.
                 try:
-                    torch.cuda.set_per_process_memory_fraction(0.92)
+                    torch.cuda.set_per_process_memory_fraction(0.85)  # Windows itself uses some of the card
                 except Exception:
                     pass
         else:
@@ -303,9 +328,19 @@ class AIEngine:
         The pipelines share parts, so the turn-taking is reset whenever we
         switch between them."""
         if self.low_vram and getattr(self, "_active", None) is not pipe:
+            prev = getattr(self, "_active", None)
+            if prev is not None:
+                # the parts are shared: take the old pipeline's turn-taking
+                # hooks off first, or both sets fight and everything piles up
+                # on the card at once
+                try:
+                    prev.remove_all_hooks()
+                except Exception:
+                    pass
             pipe._exclude_from_cpu_offload = ["unet"] if self.unet_on_gpu else []
             pipe.enable_model_cpu_offload()
             self._active = pipe
+            _log_memory(f"switched to {type(pipe).__name__}")
 
     def _with_memory_fallback(self, fn):
         """If the graphics card runs out of memory, retry once with every part
@@ -317,7 +352,13 @@ class AIEngine:
             if not (self.low_vram and self.unet_on_gpu):
                 raise
             self.unet_on_gpu = False
+            if self._active is not None:
+                try:
+                    self._active.remove_all_hooks()
+                except Exception:
+                    pass
             self._active = None
+            _log_memory("out of memory: every part now takes turns on the card")
             for p in (self.pipe, self.pose_pipe):
                 if p is not None:
                     p.unet.to("cpu")
@@ -376,11 +417,13 @@ class AIEngine:
                               image=reference.convert("RGB").resize((width, height), resample),
                               strength=strength,
                               num_inference_steps=min(60, max(steps, int(steps / max(strength, 0.2)))),
-                              guidance_scale=guidance, generator=g).images[0]
+                              guidance_scale=guidance, generator=g,
+                              callback_on_step_end=_stop_check).images[0]
                 else:
                     self._activate(self.pipe)
                     img = self.pipe(prompt=prompt, negative_prompt=negative, width=width, height=height,
-                                    num_inference_steps=steps, guidance_scale=guidance, generator=g).images[0]
+                                    num_inference_steps=steps, guidance_scale=guidance, generator=g,
+                                    callback_on_step_end=_stop_check).images[0]
             finally:
                 set_tileable([self.pipe.unet, self.pipe.vae], False, False)
             return img

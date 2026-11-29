@@ -665,6 +665,8 @@ class Jobs:
             jid, fn, args, kwargs = self.q.get()
             j = self.jobs[jid]
             j["status"] = "running"
+            from . import engine as _engine
+            _engine.STOP.clear()
 
             def progress(f, m, j=j):
                 if j.get("cancel"):
@@ -678,19 +680,35 @@ class Jobs:
                 j["status"] = "failed"
                 j["error"] = "Stopped."
             except Exception as e:
-                j["status"] = "failed"
-                j["error"] = friendly_error(e)
-                j["detail"] = traceback.format_exc()
+                if type(e).__name__ == "Stopped":
+                    j["status"], j["error"] = "failed", "Stopped."
+                else:
+                    j["status"] = "failed"
+                    j["error"] = friendly_error(e)
+                    j["detail"] = traceback.format_exc()
+                _free_memory()
             j["finished"] = time.time()
 
     def cancel(self, jid: str):
-        """Stop a job at its next step (for example between animation frames)."""
+        """Stop a job: mid-picture if the AI is drawing, else at its next step."""
         self.jobs[jid]["cancel"] = True
+        from . import engine as _engine
+        _engine.STOP.set()
 
     def get(self, jid: str) -> dict:
         j = dict(self.jobs[jid])
         j.pop("detail", None) if j["status"] != "failed" else None
         return j
+
+
+def _free_memory():
+    import gc
+    gc.collect()
+    try:
+        import torch
+        torch.cuda.empty_cache()
+    except Exception:
+        pass
 
 
 def friendly_error(e: Exception) -> str:
