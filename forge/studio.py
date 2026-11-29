@@ -60,7 +60,7 @@ KINDS = {
         "label": "Character", "size": 64, "colors": 16, "outline": True, "anchor": "bottom",
         "prompt": "{desc}, one character alone on a plain flat white background, full body from head to feet, "
                   "feet visible, three-quarter view facing right, {style}",
-        "negative": "frame, border, card, backdrop, scenery, background, cropped, feet cut off, multiple characters, "
+        "negative": "frame, border, card, backdrop, grey backdrop, vignette, scenery, cropped, feet cut off, multiple characters, "
                     "front view, facing left, back view, text, watermark, signature, ground shadow, blurry, photo, 3d",
     },
     "item": {

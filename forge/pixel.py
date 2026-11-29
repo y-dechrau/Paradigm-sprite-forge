@@ -449,6 +449,11 @@ def make_painted(raw: Image.Image, width: int, height: int, anchor: str = "botto
         s = work / max(img.size)
         img = img.resize((max(1, round(img.width * s)), max(1, round(img.height * s))), Image.Resampling.LANCZOS)
     rgba = _cut_light_background(np.asarray(img).copy())
+    # the AI sometimes paints a grey or tinted studio backdrop instead of
+    # white: also clear any flat area joined to the picture's edge
+    flat_bg = np.asarray(background_mask(img.convert("RGB"), tolerance=30, edge=8)) > 0
+    if flat_bg.mean() < 0.95:
+        rgba[flat_bg, 3] = 0
     if anchor == "bottom":
         rgba = _remove_ground_shadow(rgba)
     rgba = _main_figure(rgba)
@@ -535,6 +540,9 @@ def draft_problem(raw: Image.Image, sprite: Image.Image) -> str:
         return "cut off at the edge"
     a = np.asarray(sprite.convert("RGBA"))[..., 3] > 0
     if a.mean() > 0.9:
+        return "background not removed"
+    edges = [a[0].mean(), a[-1].mean(), a[:, 0].mean(), a[:, -1].mean()]
+    if sum(e > 0.3 for e in edges) >= 3:
         return "background not removed"
     return ""
 

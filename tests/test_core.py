@@ -276,3 +276,17 @@ def test_draft_problem_spots_cut_off_feet():
     spr = Image.new("RGBA", (128, 128))
     assert pixel.draft_problem(ok, spr) == ""
     assert pixel.draft_problem(cut, spr) == "feet cut off"
+
+
+def test_painted_grey_backdrop_is_removed():
+    from PIL import Image, ImageDraw
+    from forge import pixel
+    raw = Image.new("RGB", (832, 1216), (176, 172, 170))  # light grey studio backdrop
+    d = ImageDraw.Draw(raw)
+    d.rectangle((330, 300, 500, 1050), fill=(150, 30, 40))
+    d.ellipse((360, 170, 470, 300), fill=(225, 190, 160))
+    spr = pixel.make_painted(raw, 128, 128)
+    a = spr.getchannel("A")
+    assert a.getpixel((2, 64)) == 0 and a.getpixel((125, 64)) == 0
+    assert a.getpixel((64, 100)) == 255
+    assert pixel.draft_problem(raw, spr) == ""
