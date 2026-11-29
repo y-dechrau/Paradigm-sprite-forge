@@ -555,7 +555,10 @@ def split_figures(sheet: Image.Image, work: int = 768) -> list[tuple[Image.Image
         pad = 6
         box = (max(0, int((l - pad) / s)), max(0, int((t - pad) / s)),
                min(sheet.width, int((r + 1 + pad) / s)), min(sheet.height, int((b + 1 + pad) / s)))
-        out.append((l, sheet.crop(box), float(bh / max(1.0, width))))
+        narrow = float(bh / max(1.0, width))
+        if narrow > 5.0 or bw / bh > 0.75:
+            continue  # a banner/staff with bits attached, or two figures stuck together
+        out.append((l, sheet.crop(box), narrow))
     out.sort(key=lambda x: x[0])
     return [(c, n) for _, c, n in out]
 

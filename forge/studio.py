@@ -359,7 +359,8 @@ class Studio:
     # -- side views ----------------------------------------------------------
     TURN_PROMPT = ("detailed digital painting, painterly fantasy game art, character turnaround reference sheet "
                    "of the same character shown three times side by side: front view, side view profile facing "
-                   "right, back view, full body, {desc}, plain flat white background")
+                   "right, back view, the middle figure in strict side profile, full body, {desc}, "
+                   "plain flat white background")
     TURN_NEG = ("different characters, multiple people, text, labels, signature, watermark, cropped, close-up, "
                 "scenery, floor, shadow, 3d render, photo")
 
