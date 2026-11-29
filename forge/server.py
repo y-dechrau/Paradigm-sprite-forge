@@ -261,6 +261,9 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     jid = app.jobs.submit("import", st.import_path, b["path"])
                 return self._json({"job": jid})
+            if what == "jobs" and len(parts) == 4 and parts[3] == "cancel":
+                app.jobs.cancel(parts[2])
+                return self._json({"ok": True})
             if what == "settings":
                 st.save_settings(b)
                 return self._json(st.settings)

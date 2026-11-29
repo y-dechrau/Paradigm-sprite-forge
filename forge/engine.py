@@ -247,6 +247,16 @@ class AIEngine:
         if self.device == "cuda":
             vram = torch.cuda.get_device_properties(0).total_memory / 1024 ** 3
             self.low_vram = vram < 14
+            if self.low_vram:
+                # On Windows/WSL the driver quietly spills into shared system
+                # memory when the card is full, which makes a step take minutes
+                # instead of seconds. Capping PyTorch just under the card's size
+                # turns that into a normal out-of-memory error, which we handle
+                # by letting every part take turns on the card.
+                try:
+                    torch.cuda.set_per_process_memory_fraction(0.92)
+                except Exception:
+                    pass
         else:
             self.low_vram = False
         self._active = None
@@ -356,7 +366,10 @@ class AIEngine:
             try:
                 if reference is not None:
                     from diffusers import StableDiffusionXLImg2ImgPipeline
-                    i2i = StableDiffusionXLImg2ImgPipeline.from_pipe(self.pipe)
+                    i2i = getattr(self, "_i2i", None)
+                    if i2i is None:  # made once: it shares every part with the main pipeline
+                        i2i = self._i2i = StableDiffusionXLImg2ImgPipeline.from_pipe(self.pipe)
+                    i2i.scheduler = self.pipe.scheduler
                     self._activate(i2i)
                     resample = Image.Resampling.LANCZOS if self.painted else Image.Resampling.NEAREST
                     img = i2i(prompt=prompt, negative_prompt=negative,
@@ -434,6 +447,7 @@ class AIEngine:
     def unload(self):
         with self.lock:
             self.pipe = self.pose_pipe = None
+            self._i2i = None
             self.ip_loaded = False
             gc.collect()
             try:

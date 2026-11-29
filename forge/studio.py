@@ -454,7 +454,7 @@ class Studio:
         p = anim.PRESETS[preset]
         prompt, negative = build_prompt(a["kind"], f"{a['desc']}, {p.prompt_hint or preset}, mid-stride", a["style"])
         negative += ", different character, extra limbs, extra arms, extra legs"
-        side = 1024
+        side = 768  # plenty for a 128 px sprite, and much lighter on an 8 GB card
         out = []
         t0 = time.time()
         for i, fr in enumerate(guide):
@@ -642,6 +642,10 @@ class Studio:
 # Background jobs (so the window stays responsive while the AI works)
 # ---------------------------------------------------------------------------
 
+class JobCancelled(Exception):
+    pass
+
+
 class Jobs:
     def __init__(self):
         self.q: queue.Queue = queue.Queue()
@@ -663,16 +667,25 @@ class Jobs:
             j["status"] = "running"
 
             def progress(f, m, j=j):
+                if j.get("cancel"):
+                    raise JobCancelled()
                 j["progress"], j["message"] = float(f), m
             try:
                 j["result"] = fn(*args, progress=progress, **kwargs)
                 j["status"] = "done"
                 j["progress"] = 1.0
+            except JobCancelled:
+                j["status"] = "failed"
+                j["error"] = "Stopped."
             except Exception as e:
                 j["status"] = "failed"
                 j["error"] = friendly_error(e)
                 j["detail"] = traceback.format_exc()
             j["finished"] = time.time()
+
+    def cancel(self, jid: str):
+        """Stop a job at its next step (for example between animation frames)."""
+        self.jobs[jid]["cancel"] = True
 
     def get(self, jid: str) -> dict:
         j = dict(self.jobs[jid])
