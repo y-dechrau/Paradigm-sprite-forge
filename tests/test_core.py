@@ -185,3 +185,25 @@ def test_white_robe_on_white_background_survives():
     assert h > 45 and w > 12, (w, h)  # the old way kept only the 9 px head
     solid = sum(1 for v in a.getdata() if v)
     assert solid > 0.6 * (w * h) * 0.8
+
+
+def test_walk_steps_instead_of_squashing():
+    from PIL import Image, ImageDraw
+    from forge import anim
+    im = Image.new("RGBA", (64, 64))
+    d = ImageDraw.Draw(im)
+    d.rectangle((26, 40, 30, 62), fill=(60, 60, 90, 255))
+    d.rectangle((33, 40, 37, 62), fill=(70, 70, 100, 255))
+    d.rectangle((24, 20, 40, 42), fill=(160, 160, 180, 255))
+    d.ellipse((26, 6, 38, 20), fill=(220, 180, 140, 255))
+    frames = anim.procedural("walk", im)
+    assert len(frames) == 8
+    boxes = [f.getchannel("A").getbbox() for f in frames]
+    widths = [b[2] - b[0] for b in boxes]
+    tops = [b[1] for b in boxes]
+    assert max(widths) - min(widths) >= 4          # the legs spread and close
+    assert 1 <= max(tops) - min(tops) <= 4         # a small bob, not a squash
+    assert all(b[3] == 63 for b in boxes)          # feet stay on the ground line
+    # the head is never resized: its pixels are identical, only moved
+    heads = [f.crop((0, 0, 64, 16)).getchannel("A").getbbox() for f in frames]
+    assert len({h[2] - h[0] for h in heads}) == 1

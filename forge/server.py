@@ -213,7 +213,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"job": jid})
             if what == "animate":
                 jid = app.jobs.submit("animate", st.animate, b["id"], b["preset"], frames=b.get("frames"),
-                                      use_ai=bool(b.get("use_ai", True)), likeness=float(b.get("likeness", 0.6)))
+                                      use_ai=bool(b.get("use_ai", False)), likeness=float(b.get("likeness", 0.6)))
                 return self._json({"job": jid})
             if what == "tileset":
                 jid = app.jobs.submit("tileset", st.tileset, b.get("base", ""), b.get("top", ""),

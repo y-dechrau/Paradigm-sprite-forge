@@ -272,14 +272,14 @@ function renderAnimButtons() {
     const b = document.createElement("button");
     const has = !!cur.animations[key];
     b.className = has ? "has" : "";
-    b.innerHTML = `${has ? "↻ " : "+ "}${p.label}${p.ai ? '<span class="ai">AI</span>' : ""}`;
+    b.innerHTML = `${has ? "↻ " : "+ "}${p.label}`;
     b.title = has ? "Make this animation again" : "Add this animation";
     b.onclick = () => makeAnim(key);
     box.appendChild(b);
   }
-  $("#anim-hint").textContent = ai
-    ? "AI animations draw every frame fresh (about 15–30 s per frame). Idle, hurt and death are instant and keep your sprite exactly."
-    : "Demo mode: AI animations use a simple squash-and-stretch stand-in until the AI is downloaded.";
+  $("#anim-ai-row").hidden = !ai;
+  $("#anim-hint").textContent = "Animations are built from your sprite in a few seconds and keep it exactly the same: legs step, robes swing, the body bobs." +
+    (ai ? " Tick the box below to have the AI redraw each frame instead." : "");
   const tabs = [];
   if (cur.kind === "tileset") tabs.push(["__preview", "Sample map"], ["__sheet", "All tiles"]);
   else tabs.push(["__still", "Sprite"]);
@@ -289,7 +289,7 @@ function renderAnimButtons() {
 
 async function makeAnim(key) {
   try {
-    const { job } = await api("/api/animate", { id: cur.id, preset: key });
+    const { job } = await api("/api/animate", { id: cur.id, preset: key, use_ai: $("#anim-ai").checked });
     await runJob(job, $("#d-job"));
     cur = await api(`/api/asset/${cur.id}`);
     renderAnimButtons();

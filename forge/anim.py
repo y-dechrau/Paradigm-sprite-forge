@@ -200,6 +200,140 @@ def _offset(img: Image.Image, dx: int, dy: int = 0) -> Image.Image:
     return out
 
 
+def _shear_rows(a: np.ndarray, y0: int, y1: int, dx_at) -> np.ndarray:
+    """Shift each row y in [y0, y1) sideways by round(dx_at(y)) pixels."""
+    out = np.zeros_like(a)
+    out[:y0] = a[:y0]
+    out[y1:] = a[y1:]
+    w = a.shape[1]
+    for y in range(y0, y1):
+        d = int(round(dx_at(y)))
+        if d >= 0:
+            out[y, d:] = a[y, :w - d] if d else a[y]
+        else:
+            out[y, :w + d] = a[y, -d:]
+    return out
+
+
+def _over(dst: np.ndarray, src: np.ndarray) -> np.ndarray:
+    m = src[..., 3] > 0
+    dst = dst.copy()
+    dst[m] = src[m]
+    return dst
+
+
+def _shift(a: np.ndarray, dx: int = 0, dy: int = 0) -> np.ndarray:
+    return np.array(_offset(Image.fromarray(a, "RGBA"), dx, dy))
+
+
+def walk_cycle(sprite: Image.Image, frames: int = 8, run: bool = False) -> list[Image.Image]:
+    """A real stepping walk built from one sprite, keeping it pixel-identical.
+
+    The legs (lower part of the body) are split into a near and a far leg.
+    Each swings from the hip in turn, the far one drawn a little darker
+    behind; the foot coming forward lifts off the ground; the body dips at
+    the wide-step poses and rises as the legs pass, and leans in when
+    running. Long robes and dresses (a solid lower body) swing at the hem
+    instead of splitting, with the feet stepping out underneath."""
+    img = np.asarray(sprite.convert("RGBA")).copy()
+    box = sprite.getchannel("A").getbbox()
+    if not box:
+        return [sprite.copy() for _ in range(frames)]
+    x0, top, x1, bottom = box
+    hgt = bottom - top
+    hip = top + int(round(hgt * (0.60 if run else 0.62)))
+    leg_len = max(1, bottom - hip)
+    solid = img[..., 3] > 0
+    lower = solid[hip:bottom]
+    cols = np.where(lower.any(0))[0]
+    mid = int(round(cols.mean())) if len(cols) else (x0 + x1) // 2
+    # is the lower body one solid shape (robe) or two legs with a gap?
+    fill = lower[:, cols.min():cols.max() + 1].mean() if len(cols) else 1.0
+    robe = fill > 0.82
+    stride = max(1.0, (hgt * (0.16 if run else 0.11)))
+    bob = max(1, round(hgt * (0.045 if run else 0.03)))
+    lift = max(1, round(leg_len * (0.22 if run else 0.14)))
+    upper = img.copy()
+    upper[hip:] = 0
+    legs = img.copy()
+    legs[:hip] = 0
+    # a staff, spear or sword held upright runs down past the hip as a thin
+    # line: keep it with the body instead of swinging it like a leg
+    above = solid[top + int(hgt * 0.25):hip]
+    if above.size:
+        upright = above.mean(0) > 0.9
+        thin = upright.copy()
+        for x in np.where(upright)[0]:
+            lo, hi = max(0, x - 3), min(solid.shape[1], x + 4)
+            nb = np.concatenate([above[:, lo:max(lo, x - 1)], above[:, min(hi, x + 2):hi]], axis=1)
+            thin[x] = nb.size == 0 or nb.mean() < 0.35
+        for x in np.where(thin)[0]:
+            upper[hip:, x] = img[hip:, x]
+            legs[:, x] = 0
+        if thin.any():
+            solid_l = legs[..., 3] > 0
+            lower = solid_l[hip:bottom]
+            cols = np.where(lower.any(0))[0]
+            if len(cols):
+                mid = int(round(cols.mean()))
+                fill = lower[:, cols.min():cols.max() + 1].mean()
+                robe = fill > 0.82
+    out = []
+    for i in range(frames):
+        ph = 2 * math.pi * i / frames
+        sw = math.sin(ph)              # near leg forward (+) / back (-)
+        rise = abs(math.cos(ph))       # legs passing: body highest
+        body_dy = round(bob * (1 - rise))
+        lean = (1.5 if run else 0.0) * (hgt / 64)
+        frame = np.zeros_like(img)
+        if robe:
+            # the robe's front and back folds step in turn (legs moving
+            # underneath), bending mostly near the hem
+            frame = _over(frame, legs)  # the robe itself stays, so no holes open up
+            front, back = legs.copy(), legs.copy()
+            front[:, :mid] = 0
+            back[:, mid:] = 0
+            # seen from the side, both steps of the cycle spread the robe
+            for piece, s_ in ((back, -abs(sw)), (front, abs(sw))):
+                frame = _over(frame, _shear_rows(piece, hip, bottom,
+                                                 lambda y, s_=s_: 0.7 * stride * s_ * ((y - hip) / leg_len) ** 1.6))
+        else:
+            near = legs.copy()
+            far = legs.copy()
+            near[:, :mid] = 0
+            far[:, mid:] = 0
+            # the side towards the facing direction (right) is the near leg
+            for piece, s_, sign, dark in ((far, -sw, -1, True), (near, sw, 1, False)):
+                sheared = _shear_rows(piece, hip, bottom, lambda y, s_=s_: stride * s_ * ((y - hip) / leg_len))
+                # the leg swinging forward lifts its foot
+                up = round(lift * max(0.0, sign * math.cos(ph)))
+                if up:
+                    sheared = _shift(sheared, 0, -up)
+                    sheared[:hip] = 0
+                if dark:
+                    sheared = np.asarray(_tint(Image.fromarray(sheared, "RGBA"), (20, 16, 30), 0.22))
+                frame = _over(frame, sheared)
+        body = _shear_rows(upper, top, hip, lambda y: lean * (1 - (y - top) / max(1, hip - top))) if lean else upper
+        frame = _over(frame, _shift(body, 0, body_dy))
+        out.append(Image.fromarray(frame.astype(np.uint8), "RGBA"))
+    return out
+
+
+def attack_cycle(sprite: Image.Image, frames: int = 6) -> list[Image.Image]:
+    """Wind up (lean back), strike (lunge and lean in), recover."""
+    img = np.asarray(sprite.convert("RGBA"))
+    box = sprite.getchannel("A").getbbox() or (0, 0, sprite.width, sprite.height)
+    top, bottom = box[1], box[3]
+    hgt = bottom - top
+    keys = [(-0.10, 0), (-0.14, -1), (0.18, 2), (0.14, 3), (0.06, 1), (0.0, 0)]
+    out = []
+    for i in range(frames):
+        lean, push = keys[min(len(keys) - 1, round(i * (len(keys) - 1) / max(1, frames - 1)))]
+        sheared = _shear_rows(img, top, bottom, lambda y: lean * hgt * (1 - (y - top) / max(1, hgt)))
+        out.append(Image.fromarray(_shift(sheared, round(push * hgt / 64)), "RGBA"))
+    return out
+
+
 def procedural(preset: str, sprite: Image.Image, frames: int | None = None) -> list[Image.Image]:
     """Make an animation straight from the sprite, keeping it pixel-identical."""
     sprite = sprite.convert("RGBA")
@@ -251,21 +385,29 @@ def procedural(preset: str, sprite: Image.Image, frames: int | None = None) -> l
         x0 = int(round((left + right) / 2 - w / 2))
         x0 = max(0, min(2 * w, x0))
         return [f.crop((x0, 0, x0 + w, h)) for f in big]
-    if preset in ("jump", "walk", "run", "attack"):
-        # Fallback used when the AI is not installed: simple squash and stretch.
+    if preset in ("walk", "run"):
+        return walk_cycle(sprite, n, run=(preset == "run"))
+    if preset == "attack":
+        return attack_cycle(sprite, n)
+    if preset == "jump":
+        # crouch, take off, rise, hang (legs tucked), fall, land
+        box = sprite.getchannel("A").getbbox() or (0, 0, sprite.width, sprite.height)
+        hgt = box[3] - box[1]
+        room = box[1]  # space above the head
+        keys = [(0, 2), (0.35, 0), (0.85, -1), (1.0, -2), (0.6, -1), (0, 2)]
         out = []
         for i in range(n):
-            t = i / n
-            sy = 1 + 0.12 * math.sin(2 * math.pi * t)
-            w, h = sprite.size
-            box = sprite.getchannel("A").getbbox() or (0, 0, w, h)
-            part = sprite.crop(box)
-            nh = max(1, int(part.height * sy))
-            nw = max(1, int(part.width / sy))
-            part = part.resize((nw, nh), Image.Resampling.NEAREST)
-            fr = Image.new("RGBA", sprite.size, (0, 0, 0, 0))
-            lift = int(abs(math.sin(math.pi * t)) * h * 0.08) if preset == "jump" else 0
-            fr.alpha_composite(part, ((w - nw) // 2, max(0, box[3] - nh - lift)))
-            out.append(fr)
+            up, crouch = keys[min(len(keys) - 1, round(i * (len(keys) - 1) / max(1, n - 1)))]
+            k = max(1, round(hgt / 32))
+            fr = _shift_upper(sprite, 0.6, crouch * k) if crouch > 0 else sprite.copy()
+            if crouch < 0:  # tuck the feet up under the body
+                a = np.array(fr)
+                cut = box[1] + int(hgt * 0.75)
+                feet = a.copy(); feet[:cut] = 0
+                a[cut:] = 0
+                a = _over(a, _shift(feet, 0, crouch * k))
+                fr = Image.fromarray(a, "RGBA")
+            lift = int(round(up * min(room, hgt * 0.25)))
+            out.append(_offset(fr, 0, -lift))
         return out
     raise ValueError(preset)
