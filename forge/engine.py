@@ -422,6 +422,15 @@ class AIEngine:
                                  adapter_conditioning_factor=1.0, generator=g, **kw).images[0]
             return img
 
+    def tidy(self):
+        """Give back spare memory between frames (matters on 8 GB cards)."""
+        gc.collect()
+        try:
+            import torch
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+
     def unload(self):
         with self.lock:
             self.pipe = self.pose_pipe = None

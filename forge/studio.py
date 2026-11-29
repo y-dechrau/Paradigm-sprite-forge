@@ -476,6 +476,8 @@ class Studio:
             canvas.paste(big, off, big)
             raw = self.engine.generate(prompt, negative, width=side, height=side, seed=a["seed"],
                                        reference=canvas, strength=strength, painted=painted)
+            if hasattr(self.engine, "tidy"):
+                self.engine.tidy()
             cut = (pixel.make_painted(raw, side, side, anchor="center") if painted
                    else pixel.make_sprite(raw, side // 8, side // 8, colors=a.get("colors") or 16,
                                           palette=a.get("palette") or None, outline=False, anchor="center"))
