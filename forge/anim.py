@@ -289,14 +289,11 @@ def walk_cycle(sprite: Image.Image, frames: int = 8, run: bool = False) -> list[
         if robe:
             # the robe's front and back folds step in turn (legs moving
             # underneath), bending mostly near the hem
-            frame = _over(frame, legs)  # the robe itself stays, so no holes open up
-            front, back = legs.copy(), legs.copy()
-            front[:, :mid] = 0
-            back[:, mid:] = 0
-            # seen from the side, both steps of the cycle spread the robe
-            for piece, s_ in ((back, -abs(sw)), (front, abs(sw))):
-                frame = _over(frame, _shear_rows(piece, hip, bottom,
-                                                 lambda y, s_=s_: 0.7 * stride * s_ * ((y - hip) / leg_len) ** 1.6))
+            # long robes hide the legs: the hem sways gently, twice per cycle
+            # (once per step), and the body bobs; no splitting, so no seams
+            sway = 0.35 * stride * math.sin(2 * ph)
+            frame = _over(frame, _shear_rows(legs, hip, bottom,
+                                             lambda y: sway * ((y - hip) / leg_len) ** 1.4))
         else:
             near = legs.copy()
             far = legs.copy()
