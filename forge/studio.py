@@ -286,6 +286,27 @@ class Studio:
         rel = a["animations"][preset]["frames"][index]
         self.lib.put_image(aid, rel, img.convert("RGBA"))
 
+    # -- importing pictures made elsewhere ----------------------------------
+    def import_path(self, path: str, progress=lambda f, m: None) -> dict:
+        from .importer import Importer
+        return Importer(self.lib).import_path(paths.to_local_path(path), progress=progress)
+
+    def import_uploads(self, files: list[dict], progress=lambda f, m: None) -> dict:
+        """files: [{"name": "folder/walk_0.png", "data": <base64>}] from the browser."""
+        import base64, tempfile
+        from .importer import Importer
+        tmp = Path(tempfile.mkdtemp(prefix="psf-upload-"))
+        try:
+            for f in files:
+                rel = Path(*[p for p in Path(f["name"].replace("\\", "/")).parts if p not in ("..", "/")])
+                target = tmp / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                data = f["data"].split(",", 1)[-1]
+                target.write_bytes(base64.b64decode(data))
+            return Importer(self.lib).import_path(tmp, progress=progress)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     # -- tilesets ----------------------------------------------------------
     def tileset(self, base_desc: str, top_desc: str, style: str = "pixel", size: int = 32,
                 colors: int = 10, seed: int | None = None, roughness: float = 0.35,

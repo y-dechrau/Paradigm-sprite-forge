@@ -468,3 +468,29 @@ $("#save-settings").onclick = async () => {
     document.body.innerHTML = `<p style="padding:40px">Couldn't start: ${escapeHtml(e.message)}</p>`;
   }
 })();
+
+
+// ---------------------------------------------------------------------------
+// importing pictures made elsewhere
+function readAsDataURL(file) {
+  return new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(file); });
+}
+async function importFiles(list) {
+  const files = [];
+  for (const f of list) {
+    if (!/\.(png|gif|webp|jpe?g|bmp|json|zip)$/i.test(f.name)) continue;
+    files.push({ name: f.webkitRelativePath || f.name, data: await readAsDataURL(f) });
+  }
+  if (!files.length) { const b = $("#import-progress"); b.hidden = false; b.querySelector("span").textContent = "No pictures found there."; return; }
+  const box = $("#import-progress");
+  const { job } = await api("/api/import", { files });
+  const r = await runJob(job, box);
+  await loadLibrary(); renderRecent(); renderLibrary();
+  box.hidden = false;
+  box.querySelector("i").style.width = "100%";
+  box.querySelector("span").textContent = `Imported ${r.ids.length} sprite(s)` + (r.skipped.length ? `, skipped ${r.skipped.length}` : "");
+}
+$("#import-files").onclick = () => $("#import-input").click();
+$("#import-folder").onclick = () => $("#import-dir").click();
+$("#import-input").onchange = (e) => { importFiles(e.target.files); e.target.value = ""; };
+$("#import-dir").onchange = (e) => { importFiles(e.target.files); e.target.value = ""; };

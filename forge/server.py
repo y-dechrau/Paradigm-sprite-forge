@@ -246,6 +246,12 @@ class Handler(BaseHTTPRequestHandler):
                 if action == "open_folder":
                     _open_folder(st.lib.folder(aid))
                     return self._json({"ok": True})
+            if what == "import":
+                if b.get("files"):
+                    jid = app.jobs.submit("import", st.import_uploads, b["files"])
+                else:
+                    jid = app.jobs.submit("import", st.import_path, b["path"])
+                return self._json({"job": jid})
             if what == "settings":
                 st.save_settings(b)
                 return self._json(st.settings)

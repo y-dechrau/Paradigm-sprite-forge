@@ -96,7 +96,13 @@
         <div class="chips" id="lib-filter"></div>
         <input id="lib-search" placeholder="Search…">
         <button id="open-lib" class="ghost">Open folder</button>
+        <button id="import-files">Import pictures…</button>
+        <button id="import-folder" class="ghost">Import a folder…</button>
+        <input type="file" id="import-input" accept=".png,.gif,.webp,.jpg,.jpeg,.bmp,.json,.zip" multiple hidden>
+        <input type="file" id="import-dir" webkitdirectory multiple hidden>
       </div>
+      <p class="hint">Bring in sprites you made elsewhere (for example SpriteCook downloads). Single pictures, animated GIFs, sprite strips, numbered frames (walk_0, walk_1…) and .zip files all work.</p>
+      <div class="job" id="import-progress" hidden><div class="bar"><i></i></div><span></span></div>
       <div class="grid" id="library"></div>
     </section>
 
