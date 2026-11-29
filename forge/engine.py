@@ -218,11 +218,15 @@ def _stop_check(pipe, step, timestep, kwargs):
 def _log_memory(what: str):
     """One line in the log about memory use (helps on 8 GB cards)."""
     try:
-        import resource
         import torch
-        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2
+        try:
+            import psutil
+            rss = psutil.Process().memory_info().rss / 1024 ** 3
+        except ImportError:
+            with open("/proc/self/status") as f:
+                rss = next(int(l.split()[1]) for l in f if l.startswith("VmRSS")) / 1024 ** 2
         gpu = torch.cuda.memory_allocated() / 1024 ** 3 if torch.cuda.is_available() else 0
-        print(f"[memory] {what}: peak RAM {rss:.1f} GB, GPU {gpu:.1f} GB", flush=True)
+        print(f"[memory] {what}: RAM {rss:.1f} GB, GPU {gpu:.1f} GB", flush=True)
     except Exception:
         pass
 
@@ -408,8 +412,15 @@ class AIEngine:
                 if reference is not None:
                     from diffusers import StableDiffusionXLImg2ImgPipeline
                     i2i = getattr(self, "_i2i", None)
-                    if i2i is None:  # made once: it shares every part with the main pipeline
-                        i2i = self._i2i = StableDiffusionXLImg2ImgPipeline.from_pipe(self.pipe)
+                    if i2i is None:
+                        # Built from the very same parts objects (no copies): the
+                        # earlier from_pipe() route doubled memory on 8 GB machines.
+                        comps = {k: v for k, v in self.pipe.components.items()
+                                 if k in ("vae", "text_encoder", "text_encoder_2", "tokenizer", "tokenizer_2",
+                                          "unet", "scheduler", "image_encoder", "feature_extractor")}
+                        i2i = self._i2i = StableDiffusionXLImg2ImgPipeline(**comps)
+                        _log_memory("img2img ready (unet shared: %s, dtype %s)"
+                                    % (i2i.unet is self.pipe.unet, i2i.unet.dtype))
                     i2i.scheduler = self.pipe.scheduler
                     self._activate(i2i)
                     resample = Image.Resampling.LANCZOS if self.painted else Image.Resampling.NEAREST
