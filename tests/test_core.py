@@ -232,3 +232,33 @@ def test_side_on_score_and_left_copies(tmp_path):
     l = st.lib.image(aid, a["animations"]["walk_left"]["frames"][2])
     assert list(l.transpose(Image.Transpose.FLIP_LEFT_RIGHT).getdata()) == list(r.getdata())
     st.unity_files(aid)
+
+
+def test_split_turnaround_sheet_and_adopt(tmp_path):
+    from PIL import Image, ImageDraw
+    from forge import pixel
+    from forge.engine import DemoEngine
+    from forge.studio import Library, Studio
+    sheet = Image.new("RGB", (1536, 768), (205, 205, 208))  # grey, like the real ones
+    d = ImageDraw.Draw(sheet)
+    # front view (wide), side view (narrow), back view (wide), and a lone staff
+    for x0, wd in ((150, 260), (650, 120), (1000, 260)):
+        d.ellipse((x0 + wd // 2 - 50, 90, x0 + wd // 2 + 50, 200), fill=(220, 180, 140))
+        d.rectangle((x0, 200, x0 + wd, 700), fill=(240, 236, 220), outline=(120, 100, 60), width=4)
+    d.rectangle((1400, 80, 1412, 700), fill=(120, 80, 40))
+    figs = pixel.split_figures(sheet)
+    assert len(figs) == 3
+    narrow = [n for _, n in figs]
+    assert narrow.index(max(narrow)) == 1  # the side view is the slimmest
+
+    class SheetEngine(DemoEngine):
+        def generate(self, *a, **k):
+            return sheet if k.get("width") == 1536 else super().generate(*a, **k)
+
+    st = Studio(Library(tmp_path / "lib"), SheetEngine())
+    (aid,) = st.create("character", "an old priest", style="painted", count=1)
+    a = st.side_views(aid, sheets=1)
+    assert len(a["views"]) == 3 and a["views"][0]["narrow"] == max(narrow).__round__(2)
+    nid = st.adopt_view(aid, a["views"][0]["index"], flip=True)
+    st.animate(nid, "walk", use_ai=False)
+    assert st.lib.load(nid)["name"].endswith("(side view)")

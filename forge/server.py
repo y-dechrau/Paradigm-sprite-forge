@@ -231,6 +231,11 @@ class Handler(BaseHTTPRequestHandler):
                     a["name"] = (b.get("name") or a["name"]).strip()[:60]
                     st.lib.save(a)
                     return self._json(a)
+                if action == "side_views":
+                    jid = app.jobs.submit("side_views", st.side_views, aid, sheets=int(b.get("sheets", 3)))
+                    return self._json({"job": jid})
+                if action == "adopt_view":
+                    return self._json({"id": st.adopt_view(aid, int(b["index"]), bool(b.get("flip")))})
                 if action == "add_left":
                     return self._json(st.add_left_versions(aid))
                 if action == "delete_animation":

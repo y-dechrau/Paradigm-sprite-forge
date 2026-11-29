@@ -522,6 +522,44 @@ def side_on_score(img: Image.Image) -> float:
     return float(shape + colour)
 
 
+def split_figures(sheet: Image.Image, work: int = 768) -> list[tuple[Image.Image, float]]:
+    """Cut the separate figures out of a character turnaround sheet.
+
+    Returns (crop of the original picture, narrowness) for each figure, left
+    to right. Lone props (a staff standing on its own) and small bits are
+    left out. Narrow figures are usually the side views: a body seen from the
+    side is much slimmer than from the front."""
+    s = min(1.0, work / max(sheet.size))
+    small = sheet.convert("RGB").resize((max(1, int(sheet.width * s)), max(1, int(sheet.height * s))),
+                                        Image.Resampling.BILINEAR)
+    fg = np.asarray(background_mask(small)) == 0
+    # close tiny gaps so one figure stays one piece
+    g = fg.copy()
+    for _ in range(2):
+        g2 = g.copy()
+        g2[1:] |= g[:-1]; g2[:-1] |= g[1:]; g2[:, 1:] |= g[:, :-1]; g2[:, :-1] |= g[:, 1:]
+        g = g2
+    label, sizes, boxes = _components(g)
+    h, w = g.shape
+    out = []
+    for i in range(1, len(sizes)):
+        t, b, l, r = boxes[i]
+        bh, bw = b - t + 1, r - l + 1
+        if bh < h * 0.35 or sizes[i] < h * w * 0.01:
+            continue  # a scrap, not a figure
+        if bw / bh < 0.16:
+            continue  # a staff or spear standing on its own
+        part = label[t:b + 1, l:r + 1] == i
+        rows = part[int(bh * 0.25):int(bh * 0.6)]  # chest to hips
+        width = np.median(rows.sum(1)) if rows.size else bw
+        pad = 6
+        box = (max(0, int((l - pad) / s)), max(0, int((t - pad) / s)),
+               min(sheet.width, int((r + 1 + pad) / s)), min(sheet.height, int((b + 1 + pad) / s)))
+        out.append((l, sheet.crop(box), float(bh / max(1.0, width))))
+    out.sort(key=lambda x: x[0])
+    return [(c, n) for _, c, n in out]
+
+
 def upscale(img: Image.Image, factor: int) -> Image.Image:
     """Make a sprite bigger without blurring (for previews and references)."""
     return img.resize((img.width * factor, img.height * factor), Image.Resampling.NEAREST)

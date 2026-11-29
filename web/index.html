@@ -158,6 +158,13 @@
           <label class="hint" id="anim-ai-row"><input type="checkbox" id="anim-ai"> Redraw every frame with the AI (slow, and details can change between frames)</label>
           <p class="hint" id="anim-hint"></p>
           <button class="ghost" id="add-left">⇆ Add left-facing copies of these animations</button>
+          <div id="side-box">
+            <h4>Side-on version</h4>
+            <p class="hint">Walks look right only when the character is seen from the side. This draws your character from the front, side and back, and you pick the side-on one.</p>
+            <button class="ghost" id="side-go">🔄 Find a side-on version</button>
+            <div class="job" id="side-job" hidden><div class="bar"><i></i></div><span></span></div>
+            <div class="grid views" id="side-views"></div>
+          </div>
           <div class="job" id="d-job" hidden><div class="bar"><i></i></div><span></span></div>
         </div>
         <div class="box" id="remix-box">

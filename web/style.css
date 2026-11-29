@@ -170,3 +170,6 @@ input[type=color] { width: 44px; height: 34px; padding: 2px; }
 button { transition: filter .12s ease, transform .08s ease; }
 button:active:not(:disabled) { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+.views .cap { display: flex; gap: 6px; flex-wrap: wrap; }
+.views .cap button { font-size: 12px; padding: 4px 8px; }

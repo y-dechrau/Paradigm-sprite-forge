@@ -278,6 +278,7 @@ function renderAnimButtons() {
     box.appendChild(b);
   }
   $("#anim-ai-row").hidden = !ai;
+  renderViews();
   $("#add-left").hidden = !Object.keys(cur.animations).some((k) => !k.endsWith("_left"));
   $("#anim-hint").textContent = "Animations are built from your sprite in a few seconds and keep it exactly the same: legs step, robes swing, the body bobs." +
     (ai ? " Tick the box below to have the AI redraw each frame instead." : "");
@@ -523,4 +524,38 @@ $("#add-left").onclick = async () => {
     renderAnimButtons();
     toast("Added left-facing copies (for example walk_left).");
   } catch (e) { toast(e.message, true); }
+};
+
+// side-on versions picked from turnaround sheets
+function renderViews() {
+  const box = $("#side-views");
+  box.innerHTML = "";
+  $("#side-box").hidden = cur.kind !== "character" || STATUS.engine !== "ai";
+  for (const v of cur.views || []) {
+    const d = document.createElement("div");
+    d.className = "tile";
+    d.innerHTML = `<div class="thumb checker"><img src="/lib/${encodeURIComponent(cur.id)}/${v.file}${cacheBust()}"></div>
+      <div class="cap"><button class="use">Use this</button> <button class="ghost flip" title="Use it mirrored, so it faces right">⇆ Mirrored</button></div>`;
+    const use = async (flip) => {
+      try {
+        const { id } = await api(`/api/asset/${cur.id}/adopt_view`, { index: v.index, flip });
+        toast("Made a side-on copy. Now add a Walk to it.");
+        await loadLibrary(); renderRecent(); openDetail(id);
+      } catch (e) { toast(e.message, true); }
+    };
+    d.querySelector(".use").onclick = (e) => { e.stopPropagation(); use(false); };
+    d.querySelector(".flip").onclick = (e) => { e.stopPropagation(); use(true); };
+    box.appendChild(d);
+  }
+}
+$("#side-go").onclick = async () => {
+  $("#side-go").disabled = true;
+  try {
+    const { job } = await api(`/api/asset/${cur.id}/side_views`, { sheets: 3 });
+    await runJob(job, $("#side-job"));
+    cur = await api(`/api/asset/${cur.id}`);
+    renderViews();
+    if (!(cur.views || []).length) toast("No clear figures this time. Try again.", true);
+  } catch (e) { toast(e.message, true); }
+  finally { $("#side-go").disabled = false; }
 };

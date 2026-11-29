@@ -356,6 +356,64 @@ class Studio:
         progress(1, "Done")
         return a
 
+    # -- side views ----------------------------------------------------------
+    TURN_PROMPT = ("detailed digital painting, painterly fantasy game art, character turnaround reference sheet "
+                   "of the same character shown three times side by side: front view, side view profile facing "
+                   "right, back view, full body, {desc}, plain flat white background")
+    TURN_NEG = ("different characters, multiple people, text, labels, signature, watermark, cropped, close-up, "
+                "scenery, floor, shadow, 3d render, photo")
+
+    def side_views(self, aid: str, sheets: int = 3, progress=lambda f, m: None) -> dict:
+        """Draw the character as turnaround sheets (front, side and back in
+        one picture keeps it the same character) and cut out every figure, so
+        a side-on one can be picked to walk left and right."""
+        a = self.lib.load(aid)
+        folder = self.lib.folder(aid) / "views"
+        if folder.exists():
+            shutil.rmtree(folder)
+        folder.mkdir(parents=True)
+        cands = []
+        base = random.randrange(2 ** 31)
+        for k in range(sheets):
+            progress(k / sheets, f"Drawing views {k + 1} of {sheets}…")
+            raw = self.engine.generate(self.TURN_PROMPT.format(desc=a["desc"]), self.TURN_NEG,
+                                       width=1536, height=768, seed=base + k * 7919, painted=True)
+            raw.save(folder / f"sheet_{k}.jpg", quality=90)
+            for fig, narrow in pixel.split_figures(raw):
+                n = len(cands)
+                fig.save(folder / f"cand_{n}.png")
+                prev = self._finish(a, fig)
+                prev.save(folder / f"cand_{n}_sprite.png")
+                cands.append({"index": n, "narrow": round(narrow, 2), "file": f"views/cand_{n}_sprite.png"})
+        # most likely side views first
+        cands.sort(key=lambda c: -c["narrow"])
+        a["views"] = cands
+        self.lib.save(a)
+        progress(1, "Done")
+        return a
+
+    def _finish(self, a: dict, raw: Image.Image) -> Image.Image:
+        """Turn a cut-out figure into a sprite in the same style as `a`."""
+        if is_painted(a.get("style", "pixel")):
+            return pixel.make_painted(raw, a["width"], a["height"], anchor="bottom", outline=a.get("outline", False))
+        return pixel.make_sprite(raw, a["width"], a["height"], colors=a.get("colors") or 16,
+                                 outline=a.get("outline", True), anchor="bottom")
+
+    def adopt_view(self, aid: str, index: int, flip: bool = False) -> str:
+        """Make a new sprite from the chosen view (mirrored if needed so it faces right)."""
+        a = self.lib.load(aid)
+        spr = self.lib.image(aid, f"views/cand_{int(index)}_sprite.png")
+        if flip:
+            spr = spr.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        nid = _new_id(a["name"] + " side")
+        b = dict(a, id=nid, name=f"{a['name']} (side view)"[:60], animations={}, views=[],
+                 created=time.strftime("%Y-%m-%d %H:%M:%S"),
+                 desc=a["desc"], palette=[] if is_painted(a.get("style", "pixel")) else pixel.palette_from_image(spr, a.get("colors") or 16))
+        self.lib.folder(nid).mkdir(parents=True, exist_ok=True)
+        self.lib.put_image(nid, "sprite.png", spr)
+        self.lib.save(b)
+        return nid
+
     def add_left_versions(self, aid: str) -> dict:
         """Mirror every animation so the character can walk left as well as
         right (walk -> walk_left, …)."""
