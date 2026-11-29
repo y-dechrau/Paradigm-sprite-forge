@@ -157,3 +157,16 @@ input[type=color] { width: 44px; height: 34px; padding: 2px; }
   .d-body { grid-template-columns: 1fr; }
   .side { width: 64px; } .side button { font-size: 0; justify-content: center; } .side .ico { font-size: 18px; }
 }
+
+/* smoother feel */
+.view:not([hidden]) { animation: fadein .18s ease-out; }
+@keyframes fadein { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.tile { transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease; }
+.tile:hover { box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+.tile.placeholder { pointer-events: none; }
+.tile.placeholder .thumb { background: linear-gradient(90deg, var(--panel) 0%, var(--line) 50%, var(--panel) 100%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.job .bar i { transition: width .5s ease; }
+button { transition: filter .12s ease, transform .08s ease; }
+button:active:not(:disabled) { transform: scale(.97); }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

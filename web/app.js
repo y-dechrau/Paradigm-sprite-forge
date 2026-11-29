@@ -170,11 +170,13 @@ $("#go").onclick = async () => {
       count: +$("#count").value, outline: $("#outline").checked, reference: refData,
       seed: $("#seed").value ? +$("#seed").value : null,
     });
+    const grid = $("#recent");
+    if (grid) { grid.querySelector(".empty")?.remove(); for (let i = 0; i < +$("#count").value; i++) { const ph = document.createElement("div"); ph.className = "tile placeholder"; ph.innerHTML = `<div class="thumb"></div><div class="cap">Drawing…<small>${escapeHtml(desc)}</small></div>`; grid.prepend(ph); } }
     const ids = await runJob(job, $("#make-job"));
     await loadLibrary();
     renderRecent();
     if (ids && ids.length === 1) openDetail(ids[0]);
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { toast(e.message, true); renderRecent(); }
   finally { $("#go").disabled = false; }
 };
 $("#desc").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || !e.shiftKey)) { e.preventDefault(); $("#go").click(); } });
@@ -203,6 +205,14 @@ function tileEl(a) {
   d.innerHTML = `<div class="thumb checker"><img loading="lazy" src="/lib/${encodeURIComponent(a.id)}/${img}${cacheBust()}"></div>
     <div class="cap">${escapeHtml(a.name)}<small>${KIND_LABEL[a.kind] || a.kind} · ${a.width}×${a.height}${n ? ` · ${n} animation${n > 1 ? "s" : ""}` : ""}${a.engine === "demo" ? " · demo" : ""}</small></div>`;
   d.onclick = () => openDetail(a.id);
+  // play the first animation while the mouse is over the tile
+  const anims = Object.values(a.animations || {});
+  if (a.kind !== "tileset" && anims.length) {
+    const an = a.animations.walk || a.animations.idle || anims[0];
+    const im = d.querySelector("img"); let t = null, i = 0;
+    d.onmouseenter = () => { t = setInterval(() => { i = (i + 1) % an.frames.length; im.src = `/lib/${encodeURIComponent(a.id)}/${an.frames[i]}`; }, 1000 / (an.fps || 8)); };
+    d.onmouseleave = () => { clearInterval(t); im.src = `/lib/${encodeURIComponent(a.id)}/${img}`; };
+  }
   return d;
 }
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
