@@ -559,6 +559,21 @@ def draft_problem(raw: Image.Image, sprite: Image.Image) -> str:
     return ""
 
 
+def match_colours(img: Image.Image, target: Image.Image) -> Image.Image:
+    """Shift img's colours (mean and spread per channel, opaque pixels only)
+    to match target's, so a repainted frame keeps the original's colours."""
+    a = np.asarray(img.convert("RGBA")).astype(np.float32)
+    b = np.asarray(target.convert("RGBA")).astype(np.float32)
+    ma, mb = a[..., 3] > 0, b[..., 3] > 0
+    if ma.sum() < 4 or mb.sum() < 4:
+        return img
+    for c in range(3):
+        xa, xb = a[..., c][ma], b[..., c][mb]
+        sa, sb = xa.std() + 1e-3, xb.std() + 1e-3
+        a[..., c][ma] = (xa - xa.mean()) * min(2.0, sb / sa) + xb.mean()
+    return Image.fromarray(a.clip(0, 255).astype(np.uint8), "RGBA")
+
+
 def split_figures(sheet: Image.Image, work: int = 768) -> list[tuple[Image.Image, float]]:
     """Cut the separate figures out of a character turnaround sheet.
 

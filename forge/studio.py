@@ -308,12 +308,15 @@ class Studio:
 
     # -- animation ---------------------------------------------------------
     def animate(self, aid: str, preset: str, frames: int | None = None, use_ai: bool = True,
-                likeness: float = 0.6, progress=lambda f, m: None) -> dict:
+                likeness: float = 0.6, progress=lambda f, m: None, redraw: bool = True,
+                strength: float = 0.45) -> dict:
         a = self.lib.load(aid)
         p = anim.PRESETS[preset]
         n = int(frames or p.frames)
         spr = self.lib.image(aid, "sprite.png")
-        if p.uses_ai and use_ai and self.engine.name == "ai":
+        if p.uses_ai and use_ai and self.engine.name == "ai" and redraw:
+            out = self._redraw_frames(a, preset, spr, n, strength=strength, progress=progress)
+        elif p.uses_ai and use_ai and self.engine.name == "ai":
             desc = f"{a['desc']}, {p.prompt_hint}"
             prompt, negative = build_prompt(a["kind"], desc, a["style"])
             prompt = prompt.replace("standing, ", "")
@@ -434,6 +437,63 @@ class Studio:
             a["animations"][f"{key}_left"] = dict(an, frames=rels)
         self.lib.save(a)
         return a
+
+    def _redraw_frames(self, a: dict, preset: str, spr: Image.Image, n: int, strength: float = 0.45,
+                       progress=lambda f, m: None) -> list[Image.Image]:
+        """AI-redrawn animation that stays the same character.
+
+        1. Build the movement from the sprite itself (legs step, robe sways,
+           body bobs) so every frame starts as exactly this character.
+        2. The AI repaints each frame lightly (same seed for all), so knees
+           bend, cloth folds and limbs look drawn rather than cut and moved.
+        3. Each repainted figure is put back at the guide frame's exact size
+           and place, and its colours are matched to the original, so nothing
+           jumps or changes colour between frames."""
+        painted = is_painted(a.get("style", "pixel"))
+        guide = anim.procedural(preset, spr, n)
+        p = anim.PRESETS[preset]
+        prompt, negative = build_prompt(a["kind"], f"{a['desc']}, {p.prompt_hint or preset}, mid-stride", a["style"])
+        negative += ", different character, extra limbs, extra arms, extra legs"
+        side = 1024
+        out = []
+        t0 = time.time()
+        for i, fr in enumerate(guide):
+            left = ""
+            if i:
+                secs = (time.time() - t0) / i * (n - i)
+                left = f" about {max(1, round(secs / 60))} min left" if secs >= 60 else f" about {int(secs)} s left"
+            progress(i / n, f"Redrawing frame {i + 1} of {n}…{left}")
+            box = fr.getchannel("A").getbbox()
+            if not box:
+                out.append(fr)
+                continue
+            # the guide frame on white, filling most of a square picture
+            canvas = Image.new("RGB", (side, side), (255, 255, 255))
+            k = (side * 0.86) / max(fr.width, fr.height)
+            big = fr.resize((round(fr.width * k), round(fr.height * k)),
+                            Image.Resampling.LANCZOS if painted else Image.Resampling.NEAREST)
+            off = ((side - big.width) // 2, (side - big.height) // 2)
+            canvas.paste(big, off, big)
+            raw = self.engine.generate(prompt, negative, width=side, height=side, seed=a["seed"],
+                                       reference=canvas, strength=strength, painted=painted)
+            cut = (pixel.make_painted(raw, side, side, anchor="center") if painted
+                   else pixel.make_sprite(raw, side // 8, side // 8, colors=a.get("colors") or 16,
+                                          palette=a.get("palette") or None, outline=False, anchor="center"))
+            cb = cut.getchannel("A").getbbox()
+            if not cb:
+                out.append(fr)
+                continue
+            fig = cut.crop(cb).resize((box[2] - box[0], box[3] - box[1]),
+                                      Image.Resampling.LANCZOS if painted else Image.Resampling.NEAREST)
+            fig = pixel.match_colours(fig, fr.crop(box))
+            if not painted and a.get("palette"):
+                fig = pixel.apply_palette(fig, a["palette"])
+            new = Image.new("RGBA", fr.size, (0, 0, 0, 0))
+            new.alpha_composite(fig, (box[0], box[1]))
+            if a.get("outline") and not painted:
+                new = pixel.add_outline(new)
+            out.append(new)
+        return out
 
     def delete_animation(self, aid: str, preset: str):
         a = self.lib.load(aid)

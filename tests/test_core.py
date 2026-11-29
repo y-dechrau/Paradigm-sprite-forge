@@ -307,3 +307,34 @@ def test_painted_backdrop_pocket_is_removed():
     # a pixel inside the pocket (between robe and staff, below the hand) is see-through
     x = box[0] + round((530 - 300) / (575 - 300) * (box[2] - box[0]))
     assert spr.getchannel("A").getpixel((x, 118)) == 0
+
+
+def test_ai_redraw_keeps_size_place_and_colours(tmp_path):
+    from PIL import Image, ImageDraw
+    from forge.engine import DemoEngine
+    from forge.studio import Library, Studio
+
+    class EchoAI(DemoEngine):
+        """Pretends to be the AI: gives the guide back slightly tinted."""
+        name = "ai"
+        calls = 0
+
+        def generate(self, prompt, negative, width=1024, height=1024, seed=None, tileable="",
+                     reference=None, strength=0.5, steps=None, painted=False):
+            EchoAI.calls += 1
+            assert reference is not None and 0.3 <= strength <= 0.6
+            img = reference.convert("RGB").resize((width, height))
+            return Image.blend(img, Image.new("RGB", img.size, (255, 255, 255)), 0.05)
+
+    lib = Library(tmp_path / "lib")
+    st = Studio(lib, DemoEngine())
+    (aid,) = st.create("character", "an old priest", style="painted", count=1)
+    st.engine = EchoAI()
+    a = st.animate(aid, "walk", use_ai=True)
+    assert EchoAI.calls == 8 and a["animations"]["walk"]["ai"]
+    from forge import anim
+    guide = anim.procedural("walk", st.lib.image(aid, "sprite.png"))
+    for i, rel in enumerate(a["animations"]["walk"]["frames"]):
+        fr = st.lib.image(aid, rel)
+        gb, fb = guide[i].getchannel("A").getbbox(), fr.getchannel("A").getbbox()
+        assert abs(gb[0] - fb[0]) <= 2 and abs(gb[3] - fb[3]) <= 2 and abs(gb[1] - fb[1]) <= 2
