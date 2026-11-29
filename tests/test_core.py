@@ -91,6 +91,49 @@ def test_unitypackage_layout():
     assert manifest["defaultAnimation"] == "idle"
 
 
+def test_painted_sprite_keeps_colour_fills_frame_and_drops_shadow():
+    img = fake_ai_picture()
+    d = ImageDraw.Draw(img)
+    d.ellipse([330, 880, 690, 940], fill=(200, 200, 200))  # grey ground shadow
+    spr = pixel.make_painted(img, 128, 128, anchor="bottom")
+    a = np.asarray(spr)
+    assert spr.size == (128, 128)
+    assert a[0, 0, 3] == 0                                    # background gone
+    rows = np.where((a[..., 3] > 0).any(1))[0]
+    assert rows[-1] == 127 and rows[0] <= 2                  # fills the height, feet on the edge
+    assert len({tuple(p) for p in a[a[..., 3] == 255][:, :3]}) > 2
+    bottom = a[rows[-1] - 3:, :, :3][a[rows[-1] - 3:, :, 3] > 200]
+    assert (bottom[:, 2] > bottom[:, 0]).mean() > 0.9         # bottom is the blue body, not grey shadow
+
+
+def test_painted_cut_clears_shaded_ground_and_extra_figures():
+    img = Image.new("RGB", (512, 512))
+    a = np.asarray(img).copy()
+    yy, xx = np.mgrid[0:512, 0:512]
+    a[...] = (235 - (np.hypot(yy - 256, xx - 256) / 362 * 60)).astype(np.uint8)[..., None]  # grey vignette
+    img = Image.fromarray(a)
+    d = ImageDraw.Draw(img)
+    d.rectangle([180, 100, 300, 480], fill=(120, 40, 40))       # main figure
+    d.rectangle([380, 300, 430, 420], fill=(40, 40, 120))       # second figure beside it
+    d.rectangle([220, 200, 260, 260], fill=(236, 236, 236))      # white fur inside: flat but inside the body...
+    spr = pixel.make_painted(img, 128, 128)
+    o = np.asarray(spr).astype(np.int32)
+    assert o[0, 0, 3] == 0 and o[64, 2, 3] == 0                # vignette gone
+    assert not ((o[..., 2] > o[..., 0] + 30) & (o[..., 3] > 0)).any()  # blue figure dropped
+
+
+def test_painted_style_in_studio(studio):
+    from forge.studio import build_prompt
+    p, n = build_prompt("character", "a knight", "painted")
+    assert "three-quarter" in p and "pixel art" in n
+    aid = studio.create("character", "a knight", style="painted")[0]
+    a = studio.lib.load(aid)
+    assert a["painted"] and a["width"] == 128 and a["palette"] == [] and a["outline"] is False
+    studio.animate(aid, "idle")
+    studio.remix(aid, "red cloak")
+    assert studio.tileset("grass", "dirt", style="painted", size=16)
+
+
 def test_studio_end_to_end_demo(studio, tmp_path):
     aid = studio.create("character", "a knight", count=1)[0]
     for p in anim.PRESETS:

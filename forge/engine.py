@@ -4,6 +4,7 @@ Runs entirely on the user's own PC with free, openly licensed models:
   * Stable Diffusion XL 1.0 (the picture model)
   * "Pixel Art XL" style add-on, so pictures come out as pixel art
   * "LCM" speed add-on, so a picture takes ~8 steps instead of ~30
+  (painted styles switch both add-ons off and draw in full, ~28 steps)
   * a pose guide (T2I-Adapter OpenPose) for animation frames
   * IP-Adapter, which shows the AI the original character so animation
     frames keep the same look
@@ -197,6 +198,10 @@ def set_tileable(modules, x: bool, y: bool):
 # The real engine
 # ---------------------------------------------------------------------------
 
+# Painted styles: full drawing without the speed add-on (slower, much more detail).
+PAINT_STEPS = 28
+PAINT_GUIDANCE = 6.0
+
 class AIEngine:
     name = "ai"
 
@@ -217,23 +222,28 @@ class AIEngine:
         if self.pipe is not None:
             return
         import torch
-        from diffusers import AutoencoderKL, LCMScheduler, StableDiffusionXLPipeline
+        from diffusers import (AutoencoderKL, DPMSolverMultistepScheduler, LCMScheduler,
+                               StableDiffusionXLPipeline)
 
         dtype = torch.float16 if self.device == "cuda" else torch.float32
         vae = AutoencoderKL.from_pretrained(str(model_dir("vae")), torch_dtype=dtype)
         pipe = StableDiffusionXLPipeline.from_pretrained(
             str(model_dir("sdxl")), vae=vae, torch_dtype=dtype, variant="fp16",
             use_safetensors=True)
-        pipe.scheduler = LCMScheduler.from_config(pipe.scheduler.config)
+        # Two ways of drawing: pixel art (both add-ons on, 8 quick steps) and
+        # painted (add-ons off, the picture model's own painterly look, full steps).
+        self.lcm_scheduler = LCMScheduler.from_config(pipe.scheduler.config)
+        self.paint_scheduler = DPMSolverMultistepScheduler.from_config(pipe.scheduler.config,
+                                                                       use_karras_sigmas=True)
+        pipe.scheduler = self.lcm_scheduler
         pipe.load_lora_weights(str(model_dir("lcm")), weight_name="pytorch_lora_weights.safetensors",
                                adapter_name="lcm")
         pipe.load_lora_weights(str(model_dir("pixel")), weight_name="pixel-art-xl.safetensors",
                                adapter_name="pixel")
         pipe.set_adapters(["lcm", "pixel"], adapter_weights=[1.0, 1.2])
-        # Bake the two add-ons into the picture model and drop their extra
-        # layers: same pictures, less memory, slightly faster.
-        pipe.fuse_lora(adapter_names=["lcm", "pixel"])
-        pipe.unload_lora_weights()
+        # The add-ons are kept as switchable layers (not baked in) so painted
+        # styles can turn them off.
+        self.painted = False
         if self.device == "cuda":
             vram = torch.cuda.get_device_properties(0).total_memory / 1024 ** 3
             self.low_vram = vram < 14
@@ -261,7 +271,22 @@ class AIEngine:
             adapter=adapter, scheduler=p.scheduler)
         if not self.low_vram:
             pose.to(self.device)
+        pose.scheduler = self.paint_scheduler if self.painted else self.lcm_scheduler
         self.pose_pipe = pose
+
+    def _set_painted(self, painted: bool):
+        """Pixel art: speed and pixel add-ons on. Painted: both off, full steps."""
+        if painted == getattr(self, "painted", False):
+            return
+        if painted:
+            self.pipe.disable_lora()
+        else:
+            self.pipe.enable_lora()
+        sched = self.paint_scheduler if painted else self.lcm_scheduler
+        for p in (self.pipe, self.pose_pipe):
+            if p is not None:
+                p.scheduler = sched
+        self.painted = painted
 
     def _activate(self, pipe):
         """With 8 GB cards the model parts take turns on the graphics card.
@@ -309,18 +334,21 @@ class AIEngine:
     # -- generation --------------------------------------------------------
     def generate(self, prompt: str, negative: str, width: int = 1024, height: int = 1024,
                  seed: int | None = None, tileable: str = "", reference: Image.Image | None = None,
-                 strength: float = 0.55, steps: int = 8) -> Image.Image:
+                 strength: float = 0.55, steps: int | None = None, painted: bool = False) -> Image.Image:
         import torch
         with self.lock:
             self._load()
             if self.ip_loaded:
                 self._ensure_ip(False)
+            self._set_painted(painted)
+            steps = steps or (PAINT_STEPS if painted else 8)
             seed = random.randrange(2 ** 31) if seed is None else seed
             return self._with_memory_fallback(
                 lambda: self._generate(prompt, negative, width, height, seed, tileable, reference, strength, steps))
 
     def _generate(self, prompt, negative, width, height, seed, tileable, reference, strength, steps):
         import torch
+        guidance = PAINT_GUIDANCE if self.painted else 1.5
         if True:
             g = torch.Generator("cpu").manual_seed(seed)
             set_tileable([self.pipe.unet, self.pipe.vae], "x" in tileable, "y" in tileable)
@@ -329,25 +357,30 @@ class AIEngine:
                     from diffusers import StableDiffusionXLImg2ImgPipeline
                     i2i = StableDiffusionXLImg2ImgPipeline.from_pipe(self.pipe)
                     self._activate(i2i)
+                    resample = Image.Resampling.LANCZOS if self.painted else Image.Resampling.NEAREST
                     img = i2i(prompt=prompt, negative_prompt=negative,
-                              image=reference.convert("RGB").resize((width, height), Image.Resampling.NEAREST),
-                              strength=strength, num_inference_steps=max(steps, int(steps / max(strength, 0.2))),
-                              guidance_scale=1.5, generator=g).images[0]
+                              image=reference.convert("RGB").resize((width, height), resample),
+                              strength=strength,
+                              num_inference_steps=min(60, max(steps, int(steps / max(strength, 0.2)))),
+                              guidance_scale=guidance, generator=g).images[0]
                 else:
                     self._activate(self.pipe)
                     img = self.pipe(prompt=prompt, negative_prompt=negative, width=width, height=height,
-                                    num_inference_steps=steps, guidance_scale=1.5, generator=g).images[0]
+                                    num_inference_steps=steps, guidance_scale=guidance, generator=g).images[0]
             finally:
                 set_tileable([self.pipe.unet, self.pipe.vae], False, False)
             return img
 
     def generate_pose(self, prompt: str, negative: str, pose: Image.Image,
-                      reference: Image.Image | None, seed: int, steps: int = 8,
-                      pose_strength: float = 0.9, likeness: float = 0.6) -> Image.Image:
+                      reference: Image.Image | None, seed: int, steps: int | None = None,
+                      pose_strength: float = 0.9, likeness: float = 0.6,
+                      painted: bool = False) -> Image.Image:
         import torch
         with self.lock:
             self._load_pose()
             self._ensure_ip(reference is not None)
+            self._set_painted(painted)
+            steps = steps or (PAINT_STEPS if painted else 8)
             return self._with_memory_fallback(
                 lambda: self._generate_pose(prompt, negative, pose, reference, seed, steps, pose_strength, likeness))
 
@@ -362,7 +395,8 @@ class AIEngine:
                 kw["ip_adapter_image"] = reference.convert("RGB")
             img = self.pose_pipe(prompt=prompt, negative_prompt=negative, image=pose,
                                  width=pose.width, height=pose.height,
-                                 num_inference_steps=steps, guidance_scale=1.5,
+                                 num_inference_steps=steps,
+                                 guidance_scale=PAINT_GUIDANCE if self.painted else 1.5,
                                  adapter_conditioning_scale=pose_strength,
                                  adapter_conditioning_factor=1.0, generator=g, **kw).images[0]
             return img
@@ -403,7 +437,7 @@ class DemoEngine:
         return hsv(h, .55, .85), hsv(h + .5, .6, .6), hsv(h + .1, .3, .95)
 
     def generate(self, prompt, negative="", width=1024, height=1024, seed=None, tileable="",
-                 reference=None, strength=0.55, steps=8):
+                 reference=None, strength=0.55, steps=None, painted=False):
         r = self._rng(prompt, seed)
         main, second, light = self._colors(r)
         if tileable:
@@ -446,8 +480,8 @@ class DemoEngine:
                 d.rectangle([14 * u, 13 * u, 18 * u, 18 * u], fill=light)
         return img
 
-    def generate_pose(self, prompt, negative, pose, reference, seed, steps=8,
-                      pose_strength=0.9, likeness=0.6):
+    def generate_pose(self, prompt, negative, pose, reference, seed, steps=None,
+                      pose_strength=0.9, likeness=0.6, painted=False):
         # Paint the stick figure thickly in the reference's main colour.
         arr = np.asarray(pose.convert("RGB"))
         mask = Image.fromarray(((arr.sum(-1) > 0) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(41))

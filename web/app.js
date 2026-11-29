@@ -137,9 +137,19 @@ function applyKindDefaults() {
   const sel = $("#size");
   sel.innerHTML = SIZES[makeKind].map((s) => `<option value="${s}" ${s === k.size ? "selected" : ""}>${makeKind === "background" ? `${s} × ${Math.round(s * 9 / 16)}` : `${s} × ${s}`}</option>`).join("");
   $("#colors").value = k.colors; $("#colors-out").textContent = k.colors;
-  $("#outline").checked = ["character", "item", "prop"].includes(makeKind);
-  $("#outline").parentElement.hidden = makeKind === "background";
+  applyStyle();
 }
+// Painted styles keep full colour (no colour count) and draw their own edges,
+// so the colour slider and outline are hidden and big sizes are the default.
+const isPainted = (s) => (STATUS.painted_styles || []).includes(s);
+function applyStyle() {
+  const p = isPainted(makeStyle);
+  $("#colors").parentElement.hidden = p;
+  $("#outline").checked = !p && ["character", "item", "prop"].includes(makeKind);
+  $("#outline").parentElement.hidden = p || makeKind === "background";
+  if (p && ["character", "prop"].includes(makeKind)) $("#size").value = "128";
+}
+function applyTileStyle() { $("#t-colors").parentElement.hidden = isPainted(tStyle); }
 $("#colors").oninput = () => ($("#colors-out").textContent = $("#colors").value);
 $("#t-colors").oninput = () => ($("#t-colors-out").textContent = $("#t-colors").value);
 $("#ref").onchange = () => {
@@ -459,8 +469,8 @@ $("#save-settings").onclick = async () => {
   try {
     await refreshStatus();
     const styles = Object.entries(STATUS.styles);
-    chips($("#styles"), styles, makeStyle, (k) => (makeStyle = k));
-    chips($("#t-styles"), styles, tStyle, (k) => (tStyle = k));
+    chips($("#styles"), styles, makeStyle, (k) => { makeStyle = k; applyStyle(); });
+    chips($("#t-styles"), styles, tStyle, (k) => { tStyle = k; applyTileStyle(); });
     await loadLibrary();
     showView("character");
     fetch("/api/ping");

@@ -101,3 +101,9 @@ def test_ai_engine_with_tiny_models(tmp_path, monkeypatch):
     assert eng.generate("knight", "", width=128, height=128, seed=5).size == (128, 128)
     spr = pixel.make_sprite(fr, 32, 32)
     assert spr.size == (32, 32)
+    # painted mode switches the add-ons off and back on
+    p = eng.generate("painted knight", "", width=128, height=128, seed=1, painted=True, steps=2)
+    assert p.size == (128, 128) and eng.painted
+    back = eng.generate("pixel art knight", "blurry", width=128, height=128, seed=1)
+    assert not eng.painted and list(back.getdata())[:50] == list(img.getdata())[:50]
+    assert eng.generate_pose("knight walking", "", pose, None, seed=4, painted=True, steps=2).size == (128, 128)
