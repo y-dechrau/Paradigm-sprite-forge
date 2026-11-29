@@ -125,7 +125,7 @@ def test_painted_cut_clears_shaded_ground_and_extra_figures():
 def test_painted_style_in_studio(studio):
     from forge.studio import build_prompt
     p, n = build_prompt("character", "a knight", "painted")
-    assert "side view, profile" in p and "pixel art" in n  # characters stay side-on to walk
+    assert "three-quarter view facing right" in p and "pixel art" in n  # the angled look for all units
     aid = studio.create("character", "a knight", style="painted")[0]
     a = studio.lib.load(aid)
     assert a["painted"] and a["width"] == 128 and a["palette"] == [] and a["outline"] is False
@@ -261,4 +261,4 @@ def test_split_turnaround_sheet_and_adopt(tmp_path):
     assert len(a["views"]) == 3 and a["views"][0]["narrow"] == max(narrow).__round__(2)
     nid = st.adopt_view(aid, a["views"][0]["index"], flip=True)
     st.animate(nid, "walk", use_ai=False)
-    assert st.lib.load(nid)["name"].endswith("(side view)")
+    assert st.lib.load(nid)["name"].endswith("(angled)")

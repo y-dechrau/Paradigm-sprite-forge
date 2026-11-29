@@ -55,11 +55,11 @@ def is_painted(style: str) -> bool:
 KINDS = {
     "character": {
         "label": "Character", "size": 64, "colors": 16, "outline": True, "anchor": "bottom",
-        "prompt": "{style}, {desc}, one single character, full body, side view, profile, facing right, "
-                  "seen from the side, standing, centered, plain white background",
+        "prompt": "{style}, {desc}, one single character, full body, three-quarter view facing right, "
+                  "body turned to the right, standing, centered, plain white background",
         "negative": "multiple characters, crowd, cropped, cut off, text, watermark, signature, frame, "
                     "border, scenery, background details, ground shadow, blurry, photo, realistic, 3d, "
-                    "front view, facing viewer, looking at viewer, facing camera, symmetrical",
+                    "front view, facing viewer, facing camera, symmetrical, back view, facing left",
     },
     "item": {
         "label": "Item / icon", "size": 32, "colors": 12, "outline": True, "anchor": "center",
@@ -96,8 +96,7 @@ def build_prompt(kind: str, desc: str, style: str) -> tuple[str, str]:
     if is_painted(style):
         # Painted pictures come out close-up and on shaded grounds unless told:
         # the whole figure, small in the frame, on flat white; one figure only.
-        if kind != "character":  # characters stay strictly side-on so they can walk left/right
-            prompt = prompt.replace("side view, facing right", "three-quarter view, facing right")
+        prompt = prompt.replace("side view, facing right", "three-quarter view, facing right")
         if kind in ("character", "prop"):
             prompt += (", full body shot, the whole figure from head to feet in frame, small in the picture "
                        "with empty space all around, isolated on a flat pure white background")
@@ -237,7 +236,7 @@ class Studio:
                 # Characters must be side-on to walk left and right. The AI
                 # often draws them facing us anyway, so draw up to 3 and keep
                 # the most side-on one (stopping early when one is clearly side-on).
-                tries = 3 if (kind == "character" and reference is None and self.engine.name == "ai") else 1
+                tries = 1  # characters use the angled (three-quarter, facing right) look
                 best = None
                 for t in range(tries):
                     st = s + t * 104729
@@ -313,7 +312,7 @@ class Studio:
             desc = f"{a['desc']}, {p.prompt_hint}"
             prompt, negative = build_prompt(a["kind"], desc, a["style"])
             prompt = prompt.replace("standing, ", "")
-            negative = negative + ", front view, facing viewer, back view, turned around, facing left"
+            negative = negative + ", front view, facing camera, back view, turned around, facing left"
             ref = Image.new("RGB", spr.size, (255, 255, 255))
             ref.paste(spr, mask=spr.getchannel("A"))
             painted = is_painted(a.get("style", "pixel"))
@@ -358,9 +357,8 @@ class Studio:
 
     # -- side views ----------------------------------------------------------
     TURN_PROMPT = ("detailed digital painting, painterly fantasy game art, character turnaround reference sheet "
-                   "of the same character shown three times side by side: front view, side view profile facing "
-                   "right, back view, the middle figure in strict side profile, full body, {desc}, "
-                   "plain flat white background")
+                   "of the same character shown three times side by side: front view, three-quarter view facing "
+                   "right, side view facing right, full body, {desc}, plain flat white background")
     TURN_NEG = ("different characters, multiple people, text, labels, signature, watermark, cropped, close-up, "
                 "scenery, floor, shadow, 3d render, photo")
 
@@ -407,7 +405,7 @@ class Studio:
         if flip:
             spr = spr.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
         nid = _new_id(a["name"] + " side")
-        b = dict(a, id=nid, name=f"{a['name']} (side view)"[:60], animations={}, views=[],
+        b = dict(a, id=nid, name=f"{a['name']} (angled)"[:60], animations={}, views=[],
                  created=time.strftime("%Y-%m-%d %H:%M:%S"),
                  desc=a["desc"], palette=[] if is_painted(a.get("style", "pixel")) else pixel.palette_from_image(spr, a.get("colors") or 16))
         self.lib.folder(nid).mkdir(parents=True, exist_ok=True)

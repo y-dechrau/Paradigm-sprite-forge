@@ -8,7 +8,7 @@ let LIB = [];
 let view = "character";
 
 const VIEW_INFO = {
-  character: { title: "Characters", kinds: ["character"], hint: "Describe a hero, enemy or villager. They're drawn from the side, facing right, ready to animate.",
+  character: { title: "Characters", kinds: ["character"], hint: "Describe a hero, enemy or villager. They're drawn at a slight angle facing right, ready to animate.",
     placeholder: "e.g. a young knight with a red scarf and a wooden shield" },
   item: { title: "Items & icons", kinds: ["item"], hint: "Weapons, potions, coins, keys, food… anything for an inventory or a pickup.",
     placeholder: "e.g. a glowing blue health potion in a round bottle" },
@@ -539,7 +539,7 @@ function renderViews() {
     const use = async (flip) => {
       try {
         const { id } = await api(`/api/asset/${cur.id}/adopt_view`, { index: v.index, flip });
-        toast("Made a side-on copy. Now add a Walk to it.");
+        toast("Made an angled copy. Now add a Walk to it.");
         await loadLibrary(); renderRecent(); openDetail(id);
       } catch (e) { toast(e.message, true); }
     };
