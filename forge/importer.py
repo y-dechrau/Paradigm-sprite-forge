@@ -135,13 +135,35 @@ def _same_size(frames: list[Image.Image]) -> list[Image.Image]:
     return out
 
 
+def _pixel_hash(img: Image.Image) -> str:
+    import hashlib
+    im = img.convert("RGBA")
+    return hashlib.sha1(f"{im.size}".encode() + im.tobytes()).hexdigest()
+
+
+def _sidecar(f: Path) -> dict:
+    """<name>.json written next to a downloaded picture (name, width, height…)."""
+    j = f.with_suffix(".json")
+    if j.exists():
+        try:
+            d = json.loads(j.read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
 class Importer:
     def __init__(self, library):
         self.lib = library
+        self.known = set()
+        for a in library.list():
+            if a.get("source_hash"):
+                self.known.add(a["source_hash"])
 
     # -- saving ------------------------------------------------------------
     def _save(self, name: str, sprite: Image.Image, animations: dict[str, tuple[list[Image.Image], int]],
-              source: str, kind: str | None = None) -> str:
+              source: str, kind: str | None = None) -> str | None:
         frames_all = [f for fr, _ in animations.values() for f in fr]
         if frames_all:
             sized = _same_size([sprite] + frames_all)
@@ -150,6 +172,10 @@ class Importer:
             for key, (fr, fps) in list(animations.items()):
                 animations[key] = (rest[k:k + len(fr)], fps)
                 k += len(fr)
+        h = _pixel_hash(sprite)
+        if h in self.known:
+            return None  # already in the library
+        self.known.add(h)
         kind = kind or _guess_kind(sprite)
         aid = _new_id(name)
         self.lib.folder(aid).mkdir(parents=True, exist_ok=True)
@@ -167,7 +193,7 @@ class Importer:
         self.lib.save({
             "id": aid, "name": _nice(name), "kind": kind, "desc": _nice(name).lower(), "style": "pixel",
             "prompt": "", "negative": "", "seed": 0, "width": sprite.width, "height": sprite.height,
-            "colors": colors, "outline": False, "engine": "imported", "source": source,
+            "colors": colors, "outline": False, "engine": "imported", "source": source, "source_hash": h,
             "palette": [] if kind in ("background", "texture") else pixel.palette_from_image(sprite, colors),
             "created": time.strftime("%Y-%m-%d %H:%M:%S"), "animations": anims,
         })
@@ -196,7 +222,7 @@ class Importer:
                 zips = [p for p in path.rglob("*.zip")]
             else:
                 root, files = path.parent, [path]
-            files = [f for f in sorted(files) if "psf-skip" not in f.name and not f.name.startswith(".")]
+            files = [f for f in sorted(files) if not f.name.startswith((".", "_"))]
             ids, skipped = [], []
             groups = self._group(files, root)
             total = max(1, len(groups))
@@ -206,6 +232,8 @@ class Importer:
                     aid = self._import_group(name, spec, root)
                     if aid:
                         ids.append(aid)
+                    else:
+                        skipped.append(f"{name}: already in your library")
                 except Exception as e:  # one bad file shouldn't stop the rest
                     skipped.append(f"{name}: {e}")
             if path.is_dir():
@@ -261,8 +289,22 @@ class Importer:
                 [f for _, f in sorted(lst)]
         for (folder, owner), anims in chars.items():
             groups[unique(owner)] = {"anims": anims, "folder": folder}
+        stems = {(f.parent, f.stem.lower()): f for f in singles}
+        sheets = set()
         for f in singles:
-            groups[unique(f.stem)] = {"file": f}
+            m = re.match(r"^(.*?)[ _\-]*sheet$", f.stem, re.I)
+            if m and (f.parent, m.group(1).lower()) in stems:
+                sheets.add(f)
+        for f in singles:
+            if f in sheets:
+                continue
+            spec = {"file": f}
+            sheet = next((x for x in sheets if x.parent == f.parent
+                          and re.match(r"^(.*?)[ _\-]*sheet$", x.stem, re.I).group(1).lower() == f.stem.lower()), None)
+            if sheet:
+                spec["sheet"] = sheet
+            nm = str(_sidecar(f).get("name") or "").strip() or f.stem
+            groups[unique(nm)] = spec
         # "wheatanim.png" next to "wheat.png": one sprite with its animation
         for name in list(groups):
             g = groups.get(name)
@@ -292,6 +334,21 @@ class Importer:
             return self._save(name, sprite, anims, src, kind="character")
         f: Path = spec["file"]
         img = Image.open(f)
+        if spec.get("sheet"):
+            sheet = Image.open(spec["sheet"]).convert("RGBA")
+            fw = int(_sidecar(f).get("width") or 0)
+            frames = None
+            if fw and sheet.width % fw == 0 and sheet.width // fw >= 2:
+                frames = [sheet.crop((i * fw, 0, (i + 1) * fw, sheet.height)) for i in range(sheet.width // fw)]
+            frames = frames or _slice_strip(sheet)
+            fps = 10
+            if getattr(img, "is_animated", False):
+                anim_frames, fps = _frames_from_animated(f)
+                frames = frames or anim_frames
+            if frames:
+                a = _anim_name(name)
+                return self._save(name, frames[0], {a if a in ANIM_WORDS else "imported": (frames, fps)},
+                                  src, kind="character")
         if spec.get("strip"):
             sheet = Image.open(spec["strip"])
             if getattr(sheet, "is_animated", False):

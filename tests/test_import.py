@@ -31,10 +31,10 @@ def test_import_spritecook_style_folder(tmp_path):
     farm.mkdir()
     for era in range(2):
         for n in range(1, 3):
-            blob(256, 160).save(farm / f"farm-{era}-{n}.png")
+            blob(256, 160, (50 + era * 60, 40 * n, 90)).save(farm / f"farm-{era}-{n}.png")
     # numbered frames for a character
     for i in range(4):
-        blob(64, 64).save(src / f"knight_walk_{i}.png")
+        blob(64, 64, (10 * i, 60, 200)).save(src / f"knight_walk_{i}.png")
     # an animated gif
     frames = [blob(48, 48, (i * 50, 100, 100)).convert("RGB") for i in range(3)]
     frames[0].save(src / "slime_idle.gif", save_all=True, append_images=frames[1:], duration=120, loop=0)
@@ -68,3 +68,28 @@ def test_import_spritecook_style_folder(tmp_path):
     st = Studio(lib, DemoEngine())
     for a in lib.list():
         st.unity_files(a["id"])
+
+
+def test_import_downloaded_animation_pair_and_duplicates(tmp_path):
+    src = tmp_path / "dl"
+    src.mkdir()
+    frames = [blob(122, 122, (i * 40, 100, 100)) for i in range(6)]
+    sheet = Image.new("RGBA", (732, 122))
+    for i, f in enumerate(frames):
+        sheet.alpha_composite(f, (i * 122, 0))
+    sheet.save(src / "scout_sheet.png")
+    frames[0].save(src / "scout.webp", save_all=True, append_images=frames[1:], duration=100, loop=0)
+    (src / "scout.json").write_text(json.dumps({"name": "Scout standing Animation", "width": 122, "height": 122}))
+    blob(64, 64).save(src / "spritecook_ab12cd34.png")
+    (src / "spritecook_ab12cd34.json").write_text(json.dumps({"name": "Wheat field"}))
+    (src / "_spritecook_manifest.json").write_text("[]")
+    lib = Library(tmp_path / "lib")
+    r = Importer(lib).import_path(src)
+    assert len(r["ids"]) == 2, r
+    names = {a["name"]: a for a in lib.list()}
+    assert "Wheat Field" in names
+    (anim,) = names["Scout Standing Animation"]["animations"].values()
+    assert len(anim["frames"]) == 6
+    # importing again adds nothing
+    r2 = Importer(lib).import_path(src)
+    assert r2["ids"] == [] and len(lib.list()) == 2
