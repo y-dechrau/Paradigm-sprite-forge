@@ -56,10 +56,12 @@ KINDS = {
     "character": {
         "label": "Character", "size": 64, "colors": 16, "outline": True, "anchor": "bottom",
         "prompt": "{style}, {desc}, one single character, full body, three-quarter view facing right, "
-                  "body turned to the right, standing, centered, plain white background",
+                  "body turned to the right, standing, whole body from head to feet with the feet visible "
+                  "and empty space below them, centered, plain white background",
         "negative": "multiple characters, crowd, cropped, cut off, text, watermark, signature, frame, "
                     "border, scenery, background details, ground shadow, blurry, photo, realistic, 3d, "
-                    "front view, facing viewer, facing camera, symmetrical, back view, facing left",
+                    "front view, facing viewer, facing camera, symmetrical, back view, facing left, feet cut off, "
+                    "out of frame",
     },
     "item": {
         "label": "Item / icon", "size": 32, "colors": 12, "outline": True, "anchor": "center",
@@ -236,12 +238,13 @@ class Studio:
                 # Characters must be side-on to walk left and right. The AI
                 # often draws them facing us anyway, so draw up to 3 and keep
                 # the most side-on one (stopping early when one is clearly side-on).
-                tries = 1  # characters use the angled (three-quarter, facing right) look
+                # redraw (up to 3 times) when the feet are cut off or the background stuck
+                tries = 3 if (kind == "character" and self.engine.name == "ai") else 1
                 best = None
                 for t in range(tries):
                     st = s + t * 104729
                     if t:
-                        progress(i / count, f"Drawing {i + 1} of {count}… (making sure it's side-on, try {t + 1})")
+                        progress(i / count, f"Drawing {i + 1} of {count}… (the last one was cut off, try {t + 1})")
                     raw = self.engine.generate(prompt, negative, seed=st, reference=ref, strength=0.65,
                                                width=832 if tall else 1024, height=1216 if tall else 1024,
                                                painted=painted)
@@ -249,10 +252,10 @@ class Studio:
                         spr = pixel.make_painted(raw, size, size, anchor=k["anchor"], outline=outline)
                     else:
                         spr = pixel.make_sprite(raw, size, size, colors=colors, outline=outline, anchor=k["anchor"])
-                    score = pixel.side_on_score(spr) if tries > 1 else 1.0
+                    score = 0.0 if (tries > 1 and pixel.draft_problem(raw, spr)) else 1.0
                     if best is None or score > best[0]:
                         best = (score, raw, spr, st)
-                    if score >= SIDE_ON_ENOUGH:
+                    if score >= 1.0:
                         break
                 _, raw, spr, s = best
             aid = _new_id(name or desc)

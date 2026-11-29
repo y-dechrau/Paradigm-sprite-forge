@@ -312,8 +312,15 @@ def walk_cycle(sprite: Image.Image, frames: int = 8, run: bool = False) -> list[
                 frame = _over(frame, sheared)
         body = _shear_rows(upper, top, hip, lambda y: lean * (1 - (y - top) / max(1, hip - top))) if lean else upper
         frame = _over(frame, _shift(body, 0, body_dy))
-        out.append(Image.fromarray(frame.astype(np.uint8), "RGBA"))
+        fr = Image.fromarray(frame.astype(np.uint8), "RGBA")
+        out.append(_tidy(fr))
     return out
+
+
+def _tidy(fr: Image.Image) -> Image.Image:
+    """Drop stray pixels left where pieces moved apart."""
+    from .pixel import remove_specks
+    return remove_specks(fr, min_size=4, keep_ratio=0.01)
 
 
 def attack_cycle(sprite: Image.Image, frames: int = 6) -> list[Image.Image]:

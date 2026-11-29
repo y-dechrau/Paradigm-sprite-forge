@@ -522,6 +522,23 @@ def side_on_score(img: Image.Image) -> float:
     return float(shape + colour)
 
 
+def draft_problem(raw: Image.Image, sprite: Image.Image) -> str:
+    """Why a freshly drawn character can't be used, or "" when it's fine."""
+    fg = np.asarray(background_mask(raw)) == 0
+    h, w = fg.shape
+    if fg.mean() > 0.85:
+        return "background not removed"
+    bottom = fg[int(h * 0.985):]
+    if bottom.mean() > 0.04:
+        return "feet cut off"
+    if fg[:, :int(w * 0.01)].mean() > 0.08 or fg[:, int(w * 0.99):].mean() > 0.08 or fg[:int(h * 0.01)].mean() > 0.08:
+        return "cut off at the edge"
+    a = np.asarray(sprite.convert("RGBA"))[..., 3] > 0
+    if a.mean() > 0.9:
+        return "background not removed"
+    return ""
+
+
 def split_figures(sheet: Image.Image, work: int = 768) -> list[tuple[Image.Image, float]]:
     """Cut the separate figures out of a character turnaround sheet.
 

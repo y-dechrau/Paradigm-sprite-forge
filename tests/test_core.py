@@ -262,3 +262,17 @@ def test_split_turnaround_sheet_and_adopt(tmp_path):
     nid = st.adopt_view(aid, a["views"][0]["index"], flip=True)
     st.animate(nid, "walk", use_ai=False)
     assert st.lib.load(nid)["name"].endswith("(angled)")
+
+
+def test_draft_problem_spots_cut_off_feet():
+    from PIL import Image, ImageDraw
+    from forge import pixel
+    ok = Image.new("RGB", (832, 1216), (250, 250, 250))
+    ImageDraw.Draw(ok).rectangle((300, 200, 520, 1100), fill=(150, 30, 40))
+    cut = Image.new("RGB", (832, 1216), (250, 250, 250))
+    ImageDraw.Draw(cut).rectangle((300, 200, 520, 1215), fill=(150, 30, 40))
+    boxed = Image.new("RGB", (832, 1216), (120, 100, 80))
+    ImageDraw.Draw(boxed).rectangle((0, 0, 831, 1215), fill=(120, 100, 80), outline=(250, 250, 250), width=2)
+    spr = Image.new("RGBA", (128, 128))
+    assert pixel.draft_problem(ok, spr) == ""
+    assert pixel.draft_problem(cut, spr) == "feet cut off"
